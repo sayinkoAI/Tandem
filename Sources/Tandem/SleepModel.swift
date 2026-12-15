@@ -31,17 +31,9 @@ final class SleepModel {
     /// What "finished" looks like, in the agent’s words. Empty means no second opinion.
     var criterion = ""
     var showsSettings = false
-    var provider =
-        Judge.Provider(rawValue: UserDefaults.standard.string(forKey: "judgeProvider") ?? "") ?? .openRouter
-    {
-        didSet {
-            UserDefaults.standard.set(provider.rawValue, forKey: "judgeProvider")
-            loadKeyState()
-        }
-    }
-    /// The address of a custom decision service, used when `provider` is `.custom`.
-    var customEndpoint = UserDefaults.standard.string(forKey: "judgeEndpoint") ?? "" {
-        didSet { UserDefaults.standard.set(customEndpoint, forKey: "judgeEndpoint") }
+    /// The address of the decision service, such as https://example.com/v1/decisions.
+    var endpoint = UserDefaults.standard.string(forKey: "judgeEndpoint") ?? "" {
+        didSet { UserDefaults.standard.set(endpoint, forKey: "judgeEndpoint") }
     }
     /// The model to ask. Editable because each service names its models its own way.
     var modelName = UserDefaults.standard.string(forKey: "judgeModel") ?? Judge.defaultModel {
@@ -97,21 +89,19 @@ final class SleepModel {
     }
 
     /// Where pictures would go, for the line under "Finished when".
-    var serviceName: String {
-        provider == .custom ? (URL(string: customEndpoint)?.host ?? "your custom service") : provider.name
-    }
+    var serviceName: String { URL(string: endpoint)?.host ?? "the decision service" }
 
     /// The decision service as currently set up, or nil when no key is saved.
     private func makeJudge() throws -> Judge? {
-        guard let key = KeyStore.load(provider) else { return nil }
+        guard let key = KeyStore.load() else { return nil }
         let model = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         return Judge(
-            name: serviceName, endpoint: try Judge.endpoint(from: provider.endpoint ?? customEndpoint),
+            name: serviceName, endpoint: try Judge.endpoint(from: endpoint),
             model: model.isEmpty ? Judge.defaultModel : model, key: key)
     }
 
     func loadKeyState() {
-        hasKey = KeyStore.load(provider) != nil
+        hasKey = KeyStore.load() != nil
         keyStatus = ""
     }
 
@@ -119,7 +109,7 @@ final class SleepModel {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         do {
-            try KeyStore.save(trimmed, for: provider)
+            try KeyStore.save(trimmed)
             hasKey = true
             keyStatus = "Saved in your login keychain."
         } catch {
@@ -128,7 +118,7 @@ final class SleepModel {
     }
 
     func removeKey() {
-        KeyStore.remove(provider)
+        KeyStore.remove()
         hasKey = false
         keyStatus = "Key removed."
     }

@@ -65,32 +65,22 @@ struct SleepPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Second opinion").font(.subheadline.weight(.semibold))
             Text(
-                "With a key, you can say what “finished” looks like when waiting on a window. When the window goes still, Tandem asks the Jev decision model and only wakes Skydive if it looks finished or Jev is unsure."
+                "With a key, you can say what “finished” looks like when waiting on a window. When the window goes still, Tandem asks a decision service and only wakes Skydive if it looks finished or the answer is unsure. Any service that accepts the shared decision request works."
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Picker("Service", selection: $model.provider) {
-                ForEach(Judge.Provider.allCases) { provider in
-                    Text(provider.name).tag(provider)
-                }
-            }
-            .pickerStyle(.segmented).labelsHidden()
-            if model.provider == .custom {
-                settingField("Address, such as https://example.com/v1/decisions", text: $model.customEndpoint)
-                Text("Any service that accepts the shared decision request works.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            settingField("Address, such as https://example.com/v1/decisions", text: $model.endpoint)
             HStack(spacing: 8) {
                 Text("Model").font(.caption).foregroundStyle(.secondary)
                 settingField(Judge.defaultModel, text: $model.modelName)
             }
             if model.hasKey {
-                Label("A key for \(model.provider.name) is saved.", systemImage: "key.fill").font(.callout)
+                Label("A key is saved.", systemImage: "key.fill").font(.callout)
                 HStack {
                     Button("Test key") { Task { await model.testKey() } }
                     Button("Remove key") { model.removeKey() }
                 }
             } else {
-                SecureField("Paste your \(model.provider.name) key", text: $model.keyDraft)
+                SecureField("Paste the service’s key", text: $model.keyDraft)
                     .textFieldStyle(.plain)
                     .padding(10)
                     .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
@@ -104,7 +94,7 @@ struct SleepPanel: View {
                 Text(model.keyStatus).font(.caption).fixedSize(horizontal: false, vertical: true)
             }
             Text(
-                "The key is kept in your login keychain. Only when you fill in “Finished when”, Tandem sends two pictures of the window (when the wait began and now), its title and your note."
+                "The key is kept in your login keychain. Nothing is sent unless you fill in “Finished when”. Then, each time the window goes still, Tandem sends: two pictures of the window (when the wait began and now), the app name and window title, your note to yourself, your “Finished when” line, and how long it has watched and been still."
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -168,7 +158,7 @@ struct SleepPanel: View {
                         Text(
                             model.criterion.isEmpty
                                 ? "Say what the window shows when the job is done, to have it checked before waking."
-                                : "Sends this window, then and now, and your note to \(model.serviceName) each time it goes still."
+                                : "Each time it goes still, sends \(model.serviceName) two pictures of this window, its app and title, your note, this line and the wait times."
                         )
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }

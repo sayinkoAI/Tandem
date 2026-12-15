@@ -3,37 +3,13 @@ import Foundation
 import Security
 
 /// An optional second opinion. When a watched window goes still, Tandem can
-/// send one picture of it to a hosted decision model (Jev, by TypeSafe) and ask
-/// whether it shows what the agent said "finished" looks like. The answer is a
-/// probability from 0 to 1.
+/// ask a decision service whether it shows what the agent said "finished"
+/// looks like. The answer is a probability from 0 to 1.
+///
+/// Decision services share one request shape (`model`, `state`, `questions`,
+/// `assets`), so Tandem takes an address, a model name and a key, and knows
+/// nothing about any particular provider.
 struct Judge {
-    /// Where to send the question. Decision services share one request shape
-    /// (`model`, `state`, `questions`, `assets`), so any compatible endpoint works.
-    enum Provider: String, CaseIterable, Identifiable {
-        case openRouter
-        case aimlapi
-        case custom
-
-        var id: String { rawValue }
-
-        var name: String {
-            switch self {
-            case .openRouter: "OpenRouter"
-            case .aimlapi: "AI/ML API"
-            case .custom: "Custom"
-            }
-        }
-
-        /// The preset address, or nil for a custom service the owner types in.
-        var endpoint: String? {
-            switch self {
-            case .openRouter: "https://openrouter.ai/api/v1/decisions"
-            case .aimlapi: "https://api.aimlapi.com/v1/decisions"
-            case .custom: nil
-            }
-        }
-    }
-
     /// Check a typed address. The key and pictures travel to it, so it must be
     /// HTTPS unless it is a service running on this Mac.
     static func endpoint(from text: String) throws -> URL {
@@ -73,7 +49,7 @@ struct Judge {
     /// The provider accepts pictures from 256 to 1568 pixels on each side.
     static let sides = 256...1568
 
-    /// Shown in messages, for example "OpenRouter" or the custom service’s host.
+    /// The service’s host, shown in messages.
     let name: String
     let endpoint: URL
     let model: String
@@ -180,18 +156,16 @@ struct Judge {
 
 /// Keeps the decision-service key in the login keychain, never in a file.
 enum KeyStore {
-    private static let service = "local.tandem.mac.judge"
-
-    private static func query(_ provider: Judge.Provider) -> [String: Any] {
+    private static var query: [String: Any] {
         [
-            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-            kSecAttrAccount as String: provider.rawValue,
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.tandem.mac.judge",
+            kSecAttrAccount as String: "key",
         ]
     }
 
-    static func save(_ key: String, for provider: Judge.Provider) throws {
-        SecItemDelete(query(provider) as CFDictionary)
-        var item = query(provider)
+    static func save(_ key: String) throws {
+        SecItemDelete(query as CFDictionary)
+        var item = query
         item[kSecValueData as String] = Data(key.utf8)
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else {
@@ -199,8 +173,8 @@ enum KeyStore {
         }
     }
 
-    static func load(_ provider: Judge.Provider) -> String? {
-        var item = query(provider)
+    static func load() -> String? {
+        var item = query
         item[kSecReturnData as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
@@ -209,7 +183,7 @@ enum KeyStore {
         return String(data: data, encoding: .utf8)
     }
 
-    static func remove(_ provider: Judge.Provider) {
-        SecItemDelete(query(provider) as CFDictionary)
+    static func remove() {
+        SecItemDelete(query as CFDictionary)
     }
 }

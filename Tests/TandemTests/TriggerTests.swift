@@ -55,7 +55,7 @@ import Testing
         var stillness = Stillness()
         _ = stillness.add(quiet, at: start)
         #expect(stillness.add(quiet, at: start.addingTimeInterval(20)) == 20)
-        // The second opinion said "not finished": the same picture no longer counts.
+        // The finish check said "not finished": the same picture no longer counts.
         stillness.hold()
         #expect(stillness.add(quiet, at: start.addingTimeInterval(60)) == 0)
         #expect(stillness.add(other, at: start.addingTimeInterval(62)) == 0)

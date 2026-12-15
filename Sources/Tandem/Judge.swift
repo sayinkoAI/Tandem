@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Security
 
-/// An optional second opinion. When a watched window goes still, Tandem can
+/// The optional finish check. When a watched window goes still, Tandem can
 /// ask a decision service whether it shows what the agent said "finished"
 /// looks like. The answer is a probability from 0 to 1.
 ///

@@ -63,18 +63,23 @@ struct SleepPanel: View {
         Divider()
 
         VStack(alignment: .leading, spacing: 8) {
-            Text("Second opinion").font(.subheadline.weight(.semibold))
+            Toggle(isOn: $model.checkEnabled) {
+                Text("Finish check").font(.subheadline.weight(.semibold))
+            }
+            .toggleStyle(.switch)
             Text(
-                "With a key, you can say what “finished” looks like when waiting on a window. When the window goes still, Tandem asks a decision service and only wakes Skydive if it looks finished or the answer is unsure. Any service that accepts the shared decision request works."
+                "When on, you can say what “finished” looks like when waiting on a window. Stillness then only decides when to ask: a decision service decides whether to wake Skydive. Any service that accepts the shared decision request works."
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Label(model.checkStatus, systemImage: model.checkReady ? "checkmark.circle.fill" : "circle.dashed")
+                .font(.callout).foregroundStyle(model.checkReady ? .green : .secondary)
             settingField("Address, such as https://example.com/v1/decisions", text: $model.endpoint)
             HStack(spacing: 8) {
                 Text("Model").font(.caption).foregroundStyle(.secondary)
                 settingField(Judge.defaultModel, text: $model.modelName)
             }
             if model.hasKey {
-                Label("A key is saved.", systemImage: "key.fill").font(.callout)
+                Label("Key saved", systemImage: "key.fill").font(.callout)
                 HStack {
                     Button("Test key") { Task { await model.testKey() } }
                     Button("Remove key") { model.removeKey() }
@@ -94,7 +99,7 @@ struct SleepPanel: View {
                 Text(model.keyStatus).font(.caption).fixedSize(horizontal: false, vertical: true)
             }
             Text(
-                "The key is kept in your login keychain. Nothing is sent unless you fill in “Finished when”. Then, each time the window goes still, Tandem sends: two pictures of the window (when the wait began and now), the app name and window title, your note to yourself, your “Finished when” line, and how long it has watched and been still."
+                "The key is kept in your login keychain, and stays there while the check is off. Nothing is sent unless the check is on and you fill in “Finished when”. Then, each time the window goes still, Tandem sends: two pictures of the window (when the wait began and now), the app name and window title, your note to yourself, your “Finished when” line, and how long it has watched and been still."
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -149,7 +154,7 @@ struct SleepPanel: View {
                             }
                         }
                     }
-                    if model.hasKey {
+                    if model.checkReady {
                         TextField("Finished when… (optional)", text: $model.criterion, axis: .vertical)
                             .textFieldStyle(.plain)
                             .lineLimit(1...2)

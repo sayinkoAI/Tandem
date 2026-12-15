@@ -39,9 +39,9 @@ This works for things that are visibly busy and then stop: a video that ends, a 
 
 A wrong wake is cheap. Skydive can look, see that the job is not finished, and put itself back to sleep.
 
-### Second opinion (optional)
+### Finish check (optional)
 
-Stillness can't tell "finished" from "stuck" or "quiet for a moment". With a key saved in settings, a **Finished when** box appears under the window list, where the agent says what the window shows when the job is done, for example "the test summary has printed".
+Stillness can't tell "finished" from "stuck" or "quiet for a moment". With the finish check on, stillness only decides when to look, and a decision service decides whether to wake Skydive. The check has a switch in settings, and switching it off keeps the saved key. With it on and a key saved, a **Finished when** box appears under the window list, where the agent says what the window shows when the job is done, for example "the test summary has printed".
 
 When the window then goes still, Tandem asks a decision service one yes-or-no question and gets back a probability:
 
@@ -112,7 +112,7 @@ Each step of a sleep is shown in the panel and appended to `~/Library/Logs/Tande
 
 ## Status
 
-This is an experiment. Quitting, reopening, sending the note, the usage pause, timers and a video window going still have all run against the real Skydive app on one Mac. Watching a coding agent's terminal has worked once, on a short task. The stillness lengths are first guesses. The second opinion has not yet been run against the real service: its request format follows published documentation for the shared shape, which marks picture input as experimental.
+This is an experiment. Quitting, reopening, sending the note, the usage pause, timers and a video window going still have all run against the real Skydive app on one Mac. Watching a coding agent's terminal has worked once, on a short task. The stillness lengths are first guesses. The finish check has not yet been run against the real service: its request format follows published documentation for the shared shape, which marks picture input as experimental.
 
 ## A note on how this was built
 

@@ -34,6 +34,8 @@ import Testing
                 WindowRef(id: 1, app: "Rex", title: "tandem"), WindowRef(id: 2, app: "Chrome", title: "YouTube"),
             ]
             model.hasKey = name != "settings"
+            model.endpoint = "https://example.com/v1/decisions"
+            model.checkEnabled = true
             model.showsSettings = name == "settings"
             if name == "idle" {
                 model.trigger = .window(model.windows[0])

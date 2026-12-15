@@ -28,7 +28,7 @@ final class SleepModel {
     /// Seconds a watched window must stay unchanged before it counts as done.
     var stillSeconds = Trigger.stillChoices[0]
 
-    /// What "finished" looks like, in the agent’s words. Empty means no second opinion.
+    /// What "finished" looks like, in the agent’s words. Empty means no finish check.
     var criterion = ""
     var showsSettings = false
     /// The address of the decision service, such as https://example.com/v1/decisions.
@@ -40,12 +40,25 @@ final class SleepModel {
         didSet { UserDefaults.standard.set(modelName, forKey: "judgeModel") }
     }
     var hasKey = false
+    /// The finish check can be switched off without losing the saved key.
+    var checkEnabled = UserDefaults.standard.object(forKey: "judgeEnabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(checkEnabled, forKey: "judgeEnabled") }
+    }
+    /// On, with a key and an address: the "Finished when" box is offered.
+    var checkReady: Bool {
+        checkEnabled && hasKey && !endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    var checkStatus: String {
+        if !checkEnabled { return hasKey ? "Off · key saved" : "Off" }
+        if endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Needs an address" }
+        return hasKey ? "Ready" : "Needs a key"
+    }
     /// The key being typed in settings, before it is saved. Held here because
     /// Apple’s Command Line Tools can’t build SwiftUI’s own view state.
     var keyDraft = ""
     /// The result of saving or testing a key, shown in settings.
     var keyStatus = ""
-    /// What the second opinion said, added to the wake note.
+    /// What the finish check said, added to the wake note.
     private var verdict: String?
     var windows: [WindowRef] = []
     var hasScreenAccess = WindowWatcher.hasAccess
@@ -93,7 +106,7 @@ final class SleepModel {
 
     /// The decision service as currently set up, or nil when no key is saved.
     private func makeJudge() throws -> Judge? {
-        guard let key = KeyStore.load() else { return nil }
+        guard checkEnabled, let key = KeyStore.load() else { return nil }
         let model = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         return Judge(
             name: serviceName, endpoint: try Judge.endpoint(from: endpoint),
@@ -127,7 +140,10 @@ final class SleepModel {
     func testKey() async {
         keyStatus = "Checking…"
         do {
-            guard let judge = try makeJudge() else { return }
+            guard let judge = try makeJudge() else {
+                keyStatus = "Switch the finish check on to test the key."
+                return
+            }
             _ = try await judge.ask("Is 2 greater than 1?", context: nil)
             keyStatus = "The key works."
         } catch {
@@ -311,10 +327,10 @@ final class SleepModel {
             stillSeconds: stillSeconds, before: before, now: jpeg)
         do {
             let probability = try await judge.ask(Judge.question(for: criterion), context: context)
-            record("Second opinion on “\(criterion)”: \(probability)")
+            record("Finish check on “\(criterion)”: \(probability)")
             return Judge.Verdict(probability: probability)
         } catch {
-            note("Second opinion failed: \(error.localizedDescription)")
+            note("Finish check failed: \(error.localizedDescription)")
             return nil
         }
     }

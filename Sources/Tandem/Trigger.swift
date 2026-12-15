@@ -64,7 +64,7 @@ enum Trigger: Hashable, Identifiable {
 
     /// The text sent to Skydive: the note, then the reason for waking. With no
     /// note the reason is sent alone, so Skydive still learns why it is back.
-    /// `extra` is a further sentence, such as a second opinion on whether the job looked finished.
+    /// `extra` is a further sentence, such as the finish check’s view on whether the job looked finished.
     func wakeText(_ message: String, outcome: Outcome, extra: String? = nil) -> String {
         let reason = fact(outcome) + "." + (extra.map { " \($0)" } ?? "")
         return message.isEmpty ? "Tandem woke you up: \(reason)" : "\(message) [Tandem: \(reason)]"

@@ -66,7 +66,7 @@ struct Stillness {
 @MainActor
 final class WindowWatcher {
     enum Sample {
-        /// Grey pixels for comparing, and the picture itself in case a second opinion is asked for.
+        /// Grey pixels for comparing, and the picture itself in case the finish check is on.
         case frame([UInt8], CGImage)
         case gone
         case unavailable

@@ -71,44 +71,84 @@ import Testing
         #expect(throws: TandemError.self) { try Judge.endpoint(from: "not an address") }
         #expect(try Judge.endpoint(from: "http://localhost:8080/v1/decisions").port == 8080)
         let context = Judge.Context(
-            app: "Rex", title: "tandem", note: "Check the tests.", watchedSeconds: 95, stillSeconds: 20,
-            before: Data([9]), now: Data([1, 2, 3]))
-        let request = try judge.request(question: Judge.question(for: "the tests passed"), context: context)
+            app: "Rex", title: "tandem", watchedSeconds: 95, stillSeconds: 20, before: Data([9]),
+            now: Data([1, 2, 3]))
+        let request = try judge.request(questions: Judge.questions(for: "the tests passed"), context: context)
         #expect(request.url?.absoluteString == "https://api.aimlapi.com/v1/decisions")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
         let sent = try #require(request.httpBody)
         let body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
         #expect(body["model"] as? String == "typesafe/jev-1.14")
-        let question = try #require((body["questions"] as? [String: [String: String]])?["finished"])
-        #expect(question["type"] == "noul")
-        #expect(question["instructions"] == "Does `now` show that this is true: the tests passed")
+        let questions = try #require(body["questions"] as? [String: [String: String]])
+        #expect(questions["finished"]?["type"] == "noul")
+        #expect(questions["finished"]?["instructions"] == "Does `now` show that this is true: the tests passed")
+        // A failed or stuck job is asked about separately, so it wakes the agent.
+        #expect(questions["blocked"]?["instructions"]?.contains("error") == true)
         let pictures = try #require(body["assets"] as? [String: [String: String]])
         #expect(pictures["now"]?["data_base64"] == "AQID" && pictures["now"]?["format"] == "jpg")
         #expect(pictures["before"]?["data_base64"] == "CQ==")
         let state = try #require(body["state"] as? [String: Any])
         #expect(state["app"] as? String == "Rex" && state["window_title"] as? String == "tandem")
-        #expect(state["agent_note"] as? String == "Check the tests.")
+        // The agent’s private note never goes to the service.
+        #expect(state["agent_note"] == nil)
         #expect(state["seconds_watched"] as? Int == 95 && state["seconds_unchanged"] as? Int == 20)
         // A key check sends no picture at all.
-        let check = try judge.request(question: "Is 2 greater than 1?", context: nil)
+        let check = try judge.request(questions: ["finished": "Is 2 greater than 1?"], context: nil)
         let checkSent = try #require(check.httpBody)
         let checkBody = try #require(try JSONSerialization.jsonObject(with: checkSent) as? [String: Any])
         #expect(checkBody["assets"] == nil)
     }
 
-    @Test func theSecondOpinionAnswerBecomesAVerdict() throws {
-        let yes = Data(#"{"model":"jev-1.14.0","answers":{"finished":{"type":"noul","noul":0.96}}}"#.utf8)
-        #expect(try Judge.probability(from: yes) == 0.96)
-        #expect(Judge.Verdict(probability: 0.96) == .finished(0.96))
-        #expect(Judge.Verdict(probability: 0.05) == .notFinished(0.05))
-        #expect(Judge.Verdict(probability: 0.5) == .unsure(0.5))
+    @Test func aSavedKeyBelongsToOneService() throws {
+        let first = Judge.origin(of: try Judge.endpoint(from: "https://API.example.com/v1/decisions"))
+        #expect(first == "https://api.example.com:443")
+        #expect(first == Judge.origin(of: try Judge.endpoint(from: "https://api.example.com/other/path")))
+        #expect(first != Judge.origin(of: try Judge.endpoint(from: "https://attacker.example/v1/decisions")))
+        #expect(first != Judge.origin(of: try Judge.endpoint(from: "https://api.example.com:8443/v1/decisions")))
+    }
+
+    @Test func theFinishCheckAnswersBecomeAVerdict() throws {
+        let yes = Data(
+            #"{"answers":{"finished":{"type":"noul","noul":0.96},"blocked":{"type":"noul","noul":0.02}}}"#.utf8)
+        #expect(try Judge.answers(from: yes) == ["finished": 0.96, "blocked": 0.02])
+        #expect(Judge.Verdict(finished: 0.96, blocked: 0.02) == .finished(0.96))
+        #expect(Judge.Verdict(finished: 0.7, blocked: nil) == .finished(0.7))
+        #expect(Judge.Verdict(finished: 0.05, blocked: 0.1) == .notFinished(0.05))
+        #expect(Judge.Verdict(finished: 0.3, blocked: nil) == .notFinished(0.3))
+        #expect(Judge.Verdict(finished: 0.5, blocked: 0.1) == .unsure(0.5))
+        // Tests failed, or a password prompt: not finished, but the agent must come back.
+        #expect(Judge.Verdict(finished: 0.02, blocked: 0.9) == .needsAttention(0.9))
+        // A refused second question still leaves a usable answer.
+        let partial = Data(#"{"answers":{"finished":{"noul":0.1},"blocked":{"type":"refusal"}}}"#.utf8)
+        #expect(try Judge.answers(from: partial) == ["finished": 0.1])
         let refusal = Data(#"{"answers":{"finished":{"type":"refusal"}}}"#.utf8)
-        #expect(throws: TandemError.self) { try Judge.probability(from: refusal) }
-        #expect(throws: TandemError.self) { try Judge.probability(from: Data("{}".utf8)) }
+        #expect(throws: TandemError.self) { try Judge.answers(from: refusal) }
+        #expect(throws: TandemError.self) { try Judge.answers(from: Data("{}".utf8)) }
+        // True is not a probability, and neither is a number outside 0 to 1.
+        #expect(throws: TandemError.self) {
+            try Judge.answers(from: Data(#"{"answers":{"finished":{"noul":true}}}"#.utf8))
+        }
+        #expect(throws: TandemError.self) {
+            try Judge.answers(from: Data(#"{"answers":{"finished":{"noul":1.5}}}"#.utf8))
+        }
         let timer = Trigger.timer(minutes: 1)
         #expect(
             timer.wakeText("Go.", outcome: .met, extra: "It looks finished.")
                 == "Go. [Tandem: the 1-minute timer finished. It looks finished.]")
+    }
+
+    @Test func timeTheWindowCouldNotBeSeenIsNotCountedAsStill() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let quiet = [UInt8](repeating: 0, count: 400)
+        var stillness = Stillness()
+        _ = stillness.add(quiet, at: start)
+        #expect(stillness.add(quiet, at: start.addingTimeInterval(10)) == 10)
+        // Thirty seconds without a look at the window, then the same picture.
+        stillness.reset()
+        #expect(stillness.add(quiet, at: start.addingTimeInterval(40)) == 0)
+        #expect(stillness.add(quiet, at: start.addingTimeInterval(50)) == 10)
+        let window = Trigger.window(WindowRef(id: 1, app: "Rex", title: "tandem"))
+        #expect(window.fact(.cantSee).contains("could no longer see"))
     }
 
     @Test func aFewStrayPixelsDoNotCountAsANewPicture() {

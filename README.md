@@ -26,7 +26,7 @@ A window trigger also has a time limit of 15 minutes, 30 minutes, 1 hour or 2 ho
 
 ### How "still" is decided
 
-Tandem takes a small grey picture of the one chosen window every two seconds and compares it with the pictures before it. Nothing is stored or sent anywhere, and no model looks at the pictures.
+Tandem takes a small grey picture of the one chosen window every two seconds and compares it with the pictures before it. Stillness itself stores nothing, sends nothing anywhere and uses no model. Pictures leave the Mac only if you turn on the finish check below and fill in **Finished when**.
 
 A blinking cursor does not count as change, because it only flips between two pictures. A ticking timer, a spinner or a playing video does count, because it keeps producing new ones.
 
@@ -45,16 +45,21 @@ Stillness can't tell "finished" from "stuck" or "quiet for a moment". With the f
 
 When the window then goes still, Tandem asks a decision service one yes-or-no question and gets back a probability:
 
+It asks two things: whether the **Finished when** line is true, and whether the window shows an error, a failure or a prompt waiting for input. The second question is there so that a failed test run or a password prompt wakes Skydive instead of being held as "not finished".
+
 | Answer | What Tandem does |
 | --- | --- |
-| 70% or more | Wakes Skydive and says it looks finished |
-| 30% or less | Keeps waiting until the window changes and goes still again |
+| Finished, 70% or more | Wakes Skydive and says it looks finished |
+| Failed or stuck on a prompt, 50% or more | Wakes Skydive and says so |
+| Finished, 30% or less, and not stuck | Keeps waiting until the window changes and goes still again |
 | In between | Wakes Skydive and says it is unclear |
 | The request fails | Wakes Skydive and says it could not check |
 
-Each request carries two pictures of the window (when the wait began and now), the app name, the window title, the agent's note, the **Finished when** line, how long Tandem has been watching and how long the window has been still. Nothing is sent unless **Finished when** is filled in, and nothing is sent while the window is still changing.
+Two limits stop a wrong "not finished" from stranding Skydive or running up a bill. If the window then stays unchanged for 10 minutes, Skydive is woken to look. A single sleep asks at most 6 times, then wakes Skydive on the next stillness.
 
-Open settings with the gear button to enter the service's address, model name and key, and to test the key. Tandem is not tied to a provider. Decision services share one request shape (`model`, `state`, `questions`, `assets`), so any service that accepts it works, and the address must be HTTPS unless it is on this Mac. The model defaults to `typesafe/jev-1.14`, the version of TypeSafe's Jev that accepts pictures. The key is stored in the login keychain. The test asks a text-only question and sends no picture.
+Each request carries two pictures of the window (when the wait began and now), the app name, the window title, the **Finished when** line, how long Tandem has been watching and how long the window has been still. The agent's note to itself is never sent. Nothing is sent unless **Finished when** is filled in, and nothing is sent while the window is still changing.
+
+Open settings with the gear button to enter the service's address, model name and key, and to test the key. Tandem is not tied to a provider. Decision services share one request shape (`model`, `state`, `questions`, `assets`), so any service that accepts it works, and the address must be HTTPS unless it is on this Mac. The model defaults to `typesafe/jev-1.14`, the version of TypeSafe's Jev that accepts pictures. The key is stored in the login keychain for that one address: change the address and Tandem asks for a key again, so a key is never sent to a different host. Redirects are refused for the same reason. The test asks a text-only question and sends no picture.
 
 ## How an agent uses it
 

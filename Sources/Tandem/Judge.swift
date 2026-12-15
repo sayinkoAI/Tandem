@@ -27,19 +27,30 @@ struct Judge {
         return url
     }
 
+    /// The saved key belongs to one service. This names it: scheme, host and port.
+    static func origin(of url: URL) -> String {
+        let scheme = url.scheme?.lowercased() ?? "https"
+        let port = url.port ?? (scheme == "http" ? 80 : 443)
+        return "\(scheme)://\(url.host?.lowercased() ?? ""):\(port)"
+    }
+
     enum Verdict: Equatable {
         case finished(Double)
+        /// It looks failed, or stuck on a prompt. The agent should come back.
+        case needsAttention(Double)
         case notFinished(Double)
         case unsure(Double)
 
-        /// A confident yes or no decides. Anything between wakes Skydive to look.
-        init(probability: Double) {
-            if probability >= 0.7 {
-                self = .finished(probability)
-            } else if probability <= 0.3 {
-                self = .notFinished(probability)
+        /// Only "not finished and not stuck" keeps waiting. Everything else wakes Skydive.
+        init(finished: Double, blocked: Double?) {
+            if finished >= 0.7 {
+                self = .finished(finished)
+            } else if let blocked, blocked >= 0.5 {
+                self = .needsAttention(blocked)
+            } else if finished <= 0.3 {
+                self = .notFinished(finished)
             } else {
-                self = .unsure(probability)
+                self = .unsure(finished)
             }
         }
     }
@@ -55,11 +66,11 @@ struct Judge {
     let model: String
     let key: String
 
-    /// What Tandem knows about the wait, sent alongside the pictures.
+    /// What Tandem knows about the wait, sent alongside the pictures. The
+    /// agent’s note to itself is private and is never part of this.
     struct Context {
         var app: String
         var title: String
-        var note: String
         var watchedSeconds: Int
         var stillSeconds: Int
         /// The window when the wait began, for comparison. Nil if it couldn’t be made.
@@ -68,12 +79,13 @@ struct Judge {
         var now: Data
     }
 
-    /// Build the request. With no context it is a text-only check that the key works.
-    func request(question: String, context: Context?) throws -> URLRequest {
+    /// Build the request: yes-or-no questions by name. With no context it is a
+    /// text-only check that the key works.
+    func request(questions: [String: String], context: Context?) throws -> URLRequest {
         var body: [String: Any] = [
             "model": model,
             "state": "A check that this key works.",
-            "questions": ["finished": ["type": "noul", "instructions": question]],
+            "questions": questions.mapValues { ["type": "noul", "instructions": $0] },
         ]
         if let context {
             func picture(_ jpeg: Data) -> [String: String] {
@@ -89,7 +101,6 @@ struct Judge {
                         + (context.before == nil ? "" : " The picture `before` shows it when the wait began."),
                     "app": context.app,
                     "window_title": context.title,
-                    "agent_note": context.note,
                     "seconds_watched": context.watchedSeconds,
                     "seconds_unchanged": context.stillSeconds,
                 ] as [String: Any]
@@ -103,35 +114,59 @@ struct Judge {
         return request
     }
 
-    /// Read the probability of "yes" from a response body.
-    static func probability(from data: Data) throws -> Double {
+    /// Read the probability of "yes" for each question from a response body.
+    /// `finished` must be answered. Any other question may be refused or missing.
+    static func answers(from data: Data) throws -> [String: Double] {
+        let unreadable = TandemError("The decision service sent an answer Tandem couldn’t read.")
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let answers = root["answers"] as? [String: Any],
-            let answer = answers["finished"] as? [String: Any]
-        else { throw TandemError("The decision service sent an answer Tandem couldn’t read.") }
-        if answer["type"] as? String == "refusal" {
-            throw TandemError("The decision service declined to answer.")
+            let answers = root["answers"] as? [String: Any]
+        else { throw unreadable }
+        var result: [String: Double] = [:]
+        for (name, value) in answers {
+            guard let answer = value as? [String: Any] else { throw unreadable }
+            if answer["type"] as? String == "refusal" { continue }
+            // A JSON true or false is not a probability, though it reads as 1 or 0.
+            guard let number = answer["noul"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                (0...1).contains(number.doubleValue)
+            else { throw unreadable }
+            result[name] = number.doubleValue
         }
-        guard let value = (answer["noul"] as? NSNumber)?.doubleValue, (0...1).contains(value) else {
-            throw TandemError("The decision service sent an answer Tandem couldn’t read.")
+        guard result["finished"] != nil else {
+            throw answers["finished"] == nil ? unreadable : TandemError("The decision service declined to answer.")
         }
-        return value
+        return result
     }
 
-    func ask(_ question: String, context: Context?) async throws -> Double {
-        let (data, response) = try await URLSession.shared.data(
-            for: request(question: question, context: context))
+    /// The key goes only to the address the owner typed, never on to a redirect.
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest
+        ) async -> URLRequest? { nil }
+    }
+
+    func ask(_ questions: [String: String], context: Context?) async throws -> [String: Double] {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(
+            for: request(questions: questions, context: context), delegate: NoRedirects())
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             let detail = String(decoding: data.prefix(200), as: UTF8.self)
             throw TandemError("\(name) answered \(status). \(detail)")
         }
-        return try Self.probability(from: data)
+        return try Self.answers(from: data)
     }
 
-    /// The question put to the model about the window picture.
-    static func question(for criterion: String) -> String {
-        "Does `now` show that this is true: \(criterion)"
+    /// The questions put to the model about the window picture. A failed or
+    /// stuck job is asked about separately, so it wakes the agent instead of
+    /// being held as "not finished".
+    static func questions(for criterion: String) -> [String: String] {
+        [
+            "finished": "Does `now` show that this is true: \(criterion)",
+            "blocked":
+                "Does `now` show an error, a failure, a crash, or a prompt waiting for input, a password or approval?",
+        ]
     }
 
     /// A JPEG of the window that fits the provider’s size limits, or nil when the
@@ -154,18 +189,20 @@ struct Judge {
     }
 }
 
-/// Keeps the decision-service key in the login keychain, never in a file.
+/// Keeps the decision-service key in the login keychain, never in a file. Each
+/// key is saved for one service, so changing the address never sends an old
+/// key to a new host.
 enum KeyStore {
-    private static var query: [String: Any] {
+    private static func query(_ origin: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.tandem.mac.judge",
-            kSecAttrAccount as String: "key",
+            kSecAttrAccount as String: origin,
         ]
     }
 
-    static func save(_ key: String) throws {
-        SecItemDelete(query as CFDictionary)
-        var item = query
+    static func save(_ key: String, for origin: String) throws {
+        SecItemDelete(query(origin) as CFDictionary)
+        var item = query(origin)
         item[kSecValueData as String] = Data(key.utf8)
         let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else {
@@ -173,8 +210,8 @@ enum KeyStore {
         }
     }
 
-    static func load() -> String? {
-        var item = query
+    static func load(_ origin: String) -> String? {
+        var item = query(origin)
         item[kSecReturnData as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
@@ -183,7 +220,10 @@ enum KeyStore {
         return String(data: data, encoding: .utf8)
     }
 
-    static func remove() {
-        SecItemDelete(query as CFDictionary)
+    static func remove(_ origin: String) throws {
+        let status = SecItemDelete(query(origin) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw TandemError("The keychain refused to remove the key (error \(status)).")
+        }
     }
 }

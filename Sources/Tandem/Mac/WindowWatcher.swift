@@ -36,13 +36,22 @@ struct Stillness {
 
     /// Ignore the current stillness. Nothing counts until the window changes again.
     mutating func hold() { held = true }
+    var isHeld: Bool { held }
+
+    /// Forget what was seen. Called when a look at the window fails, so time
+    /// Tandem couldn’t see is never counted as time the window was still.
+    mutating func reset() {
+        references = []
+        since = nil
+    }
 
     /// Record a frame and return how long the window has been still.
     mutating func add(_ frame: [UInt8], at now: Date) -> TimeInterval {
         if let since, references.contains(where: { Self.same($0, frame) }) {
             return held ? 0 : now.timeIntervalSince(since)
         }
-        held = false
+        // A real change ends a hold. The first look after a gap does not.
+        if since != nil { held = false }
         if let since { longestGap = max(longestGap, now.timeIntervalSince(since)) }
         // A new picture restarts the clock. Keep the previous one so that an
         // alternating pair settles, but a third picture drops both.

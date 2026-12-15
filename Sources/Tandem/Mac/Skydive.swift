@@ -13,6 +13,13 @@ enum Skydive {
         case returnKey = "a Return key sent to Skydive"
     }
 
+    /// How the note was sent, and whether the composer emptied afterwards. An
+    /// emptied composer is the only sign Tandem has that Skydive took the note.
+    struct Sent {
+        let how: Delivery
+        let cleared: Bool
+    }
+
     static var canSendKeys: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
 
     static func promptForAccess() {
@@ -74,7 +81,7 @@ enum Skydive {
     /// Paste the message into Skydive’s empty composer and submit it. Every step
     /// is reported through `note` so a failed live run says where it stopped.
     static func deliver(_ message: String, to app: NSRunningApplication, note: (String) -> Void) async throws
-        -> Delivery
+        -> Sent
     {
         let pid = app.processIdentifier
         var field: AXUIElement?
@@ -104,7 +111,10 @@ enum Skydive {
         }
 
         let board = NSPasteboard.general
-        let previous = board.string(forType: .string)
+        // Keep everything on the clipboard, not only text: a copied picture or file survives.
+        let saved = (board.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+        }
         board.clearContents()
         guard board.setString(message, forType: .string) else { throw TandemError("Couldn’t set the clipboard.") }
         let revision = board.changeCount
@@ -112,7 +122,12 @@ enum Skydive {
         try await Task.sleep(for: .milliseconds(500))
         if board.changeCount == revision {
             board.clearContents()
-            if let previous { board.setString(previous, forType: .string) }
+            board.writeObjects(
+                saved.map { parts in
+                    let item = NSPasteboardItem()
+                    for (type, data) in parts { item.setData(data, forType: type) }
+                    return item
+                })
         }
 
         let expected = message.utf16.count
@@ -133,12 +148,14 @@ enum Skydive {
         }
         try await Task.sleep(for: .milliseconds(700))
         let remaining = attribute(field, kAXNumberOfCharactersAttribute) as? Int
-        if remaining == 0 || remaining == nil {
+        if remaining == 0 {
             note("Composer cleared after sending")
         } else {
-            note("Composer still holds \(remaining ?? 0) characters after Return, so it may not have sent")
+            note(
+                "Composer shows \(remaining.map(String.init) ?? "an unknown number of") characters after Return, so it may not have sent"
+            )
         }
-        return delivery
+        return Sent(how: delivery, cleared: remaining == 0)
     }
 
     /// The one enabled, empty text field showing Skydive’s placeholder. A sheet,

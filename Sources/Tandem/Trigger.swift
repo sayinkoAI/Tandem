@@ -7,7 +7,8 @@ enum Trigger: Hashable, Identifiable {
     /// The window has shown no new picture for the chosen stillness length.
     case window(WindowRef)
 
-    enum Outcome { case met, wokenEarly, timedOut, sourceGone }
+    /// `cantSee` means Tandem lost its view of the window, so it can’t say what happened.
+    enum Outcome { case met, wokenEarly, timedOut, sourceGone, cantSee }
 
     static let timers: [Trigger] = [1, 5, 15, 30].map { .timer(minutes: $0) }
     /// Choices for how long a window must stay unchanged before it counts as done, in seconds.
@@ -51,7 +52,8 @@ enum Trigger: Hashable, Identifiable {
         switch (self, outcome) {
         case (.timer(let minutes), .met): "the \(minutes)-minute timer finished"
         case (.timer(let minutes), .wokenEarly): "woken early, before the \(minutes)-minute timer finished"
-        case (.timer(let minutes), .timedOut), (.timer(let minutes), .sourceGone):
+        case (.timer(let minutes), .timedOut), (.timer(let minutes), .sourceGone),
+            (.timer(let minutes), .cantSee):
             "the \(minutes)-minute wait ended"
         case (.window(let window), .met): "the window \(window.name) stopped changing"
         case (.window(let window), .wokenEarly):
@@ -59,6 +61,7 @@ enum Trigger: Hashable, Identifiable {
         case (.window(let window), .timedOut):
             "the time limit ran out while the window \(window.name) was still changing"
         case (.window(let window), .sourceGone): "the window \(window.name) was closed"
+        case (.window(let window), .cantSee): "Tandem could no longer see the window \(window.name)"
         }
     }
 

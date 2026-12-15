@@ -26,8 +26,11 @@ struct SleepPanel: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .accessibilityLabel(model.showsSettings ? "Back" : "Settings")
                 .disabled(model.busy)
+                // Quitting Tandem while Skydive is closed would leave nothing to reopen it.
                 Button("Quit") { NSApplication.shared.terminate(nil) }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .disabled(model.busy)
+                    .help(model.busy ? "Press Wake now first" : "Quit Tandem")
                 Button(action: close) { Image(systemName: "xmark") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .accessibilityLabel("Close")
@@ -79,7 +82,7 @@ struct SleepPanel: View {
                 settingField(Judge.defaultModel, text: $model.modelName)
             }
             if model.hasKey {
-                Label("Key saved", systemImage: "key.fill").font(.callout)
+                Label("Key saved for \(model.serviceName)", systemImage: "key.fill").font(.callout)
                 HStack {
                     Button("Test key") { Task { await model.testKey() } }
                     Button("Remove key") { model.removeKey() }
@@ -99,7 +102,7 @@ struct SleepPanel: View {
                 Text(model.keyStatus).font(.caption).fixedSize(horizontal: false, vertical: true)
             }
             Text(
-                "The key is kept in your login keychain, and stays there while the check is off. Nothing is sent unless the check is on and you fill in “Finished when”. Then, each time the window goes still, Tandem sends: two pictures of the window (when the wait began and now), the app name and window title, your note to yourself, your “Finished when” line, and how long it has watched and been still."
+                "The key is kept in your login keychain for this address only, and stays there while the check is off. Nothing is sent unless the check is on and you fill in “Finished when”. Then, each time the window goes still, Tandem sends: two pictures of the window (when the wait began and now), the app name and window title, your “Finished when” line, and how long it has watched and been still. Your note to yourself is never sent."
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -122,7 +125,7 @@ struct SleepPanel: View {
             if !model.hasScreenAccess {
                 Text("Watching a window needs Screen Recording access.").font(.caption)
                 Button("Allow Screen Recording") { WindowWatcher.requestAccess() }
-            } else if model.windows.isEmpty {
+            } else if model.windows.isEmpty && !model.chosenMissing {
                 Text("No open windows found.").font(.caption).foregroundStyle(.secondary)
             } else {
                 let rows = VStack(spacing: 6) {
@@ -163,7 +166,7 @@ struct SleepPanel: View {
                         Text(
                             model.criterion.isEmpty
                                 ? "Say what the window shows when the job is done, to have it checked before waking."
-                                : "Each time it goes still, sends \(model.serviceName) two pictures of this window, its app and title, your note, this line and the wait times."
+                                : "Each time it goes still, sends \(model.serviceName) two pictures of this window, its app and title, this line and the wait times. Your note is not sent."
                         )
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
@@ -171,6 +174,11 @@ struct SleepPanel: View {
             }
         }
         .disabled(model.busy)
+
+        if model.chosenMissing && !model.busy {
+            Label("The window you chose isn’t on screen now. Pick a window or a timer.", systemImage: "eye.slash")
+                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        }
 
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -216,6 +224,8 @@ struct SleepPanel: View {
         switch model.stage {
         case .idle:
             sleepButton(model.trigger.summary)
+        case .preparing:
+            status("Getting ready…")
         case .quitting:
             status("Quitting Skydive…")
         case .asleep(let until, let watching):
@@ -227,7 +237,9 @@ struct SleepPanel: View {
                         VStack(spacing: 4) {
                             status("Asleep · watching \(watching)")
                             Text(
-                                "Still for \(Int(model.stillFor)) of \(model.stillSeconds) s · gives up in \(clock)"
+                                model.checking
+                                    ? "Checking whether it finished… · gives up in \(clock)"
+                                    : "Still for \(Int(model.stillFor)) of \(model.stillSeconds) s · gives up in \(clock)"
                             )
                             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                         }
@@ -259,7 +271,13 @@ struct SleepPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label(text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
-                sleepButton("Try again")
+                if model.canRetryWake {
+                    // Skydive is closed. Starting a new sleep can’t work until it is back.
+                    Button("Retry wake") { model.retryWake() }.controlSize(.large)
+                    Button("Forget this wake") { model.forgetWake() }.buttonStyle(.link).font(.caption)
+                } else {
+                    sleepButton("Try again")
+                }
             }
         }
     }

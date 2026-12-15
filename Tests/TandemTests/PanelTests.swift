@@ -33,8 +33,9 @@ import Testing
             model.windows = [
                 WindowRef(id: 1, app: "Rex", title: "tandem"), WindowRef(id: 2, app: "Chrome", title: "YouTube"),
             ]
-            model.hasKey = name != "settings"
+            // The address first: setting it looks up the key saved for that address.
             model.endpoint = "https://example.com/v1/decisions"
+            model.hasKey = name != "settings"
             model.checkEnabled = true
             model.showsSettings = name == "settings"
             if name == "idle" {

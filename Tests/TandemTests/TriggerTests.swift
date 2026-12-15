@@ -34,6 +34,16 @@ import Testing
         #expect(changed.add(frame(5), at: start.addingTimeInterval(26)) == 6)
     }
 
+    @Test func theWindowListPutsTheFrontWindowFirstAndDropsUntitledHelpers() {
+        let windows = [
+            WindowRef(id: 1, app: "Rex", title: "tandem"), WindowRef(id: 2, app: "Safari", title: ""),
+            WindowRef(id: 3, app: "Safari", title: "YouTube"), WindowRef(id: 4, app: "Notes", title: ""),
+        ]
+        let arranged = WindowWatcher.arrange(windows, frontToBack: [9, 3, 4, 1, 2])
+        #expect(arranged.map(\.id) == [3, 4, 1])
+        #expect(WindowWatcher.arrange(windows, frontToBack: []).map(\.id) == [1, 3, 4])
+    }
+
     @Test func aFewStrayPixelsDoNotCountAsANewPicture() {
         var noisy = [UInt8](repeating: 0, count: 400)
         for index in 0..<Stillness.tolerance { noisy[index] = 255 }

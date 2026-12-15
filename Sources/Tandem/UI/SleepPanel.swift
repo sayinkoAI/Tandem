@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SleepPanel: View {
-    static let size = CGSize(width: 340, height: 700)
+    static let size = CGSize(width: 340, height: 780)
     private static let accent = LinearGradient(
         colors: [Color(red: 0.37, green: 0.33, blue: 0.89), Color(red: 0.29, green: 0.24, blue: 0.78)],
         startPoint: .leading, endPoint: .trailing)
@@ -47,8 +47,8 @@ struct SleepPanel: View {
                             windowRow(window)
                         }
                     }
-                    if model.windows.count > 3 {
-                        ScrollView { rows }.frame(height: 132)
+                    if model.windows.count > 5 {
+                        ScrollView { rows }.frame(height: 236)
                     } else {
                         rows
                     }
@@ -201,24 +201,30 @@ struct SleepPanel: View {
 
     private func windowRow(_ window: WindowRef) -> some View {
         let chosen = model.trigger == .window(window)
+        let front = window == model.windows.first
         return Button {
             model.trigger = .window(window)
         } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(window.app).font(.callout.weight(.medium))
-                if !window.title.isEmpty {
-                    Text(window.title).font(.caption).lineLimit(1).truncationMode(.middle)
-                        .opacity(0.75)
+            HStack(spacing: 9) {
+                if let icon = NSRunningApplication(processIdentifier: window.pid)?.icon {
+                    Image(nsImage: icon).resizable().frame(width: 26, height: 26)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(window.title.isEmpty ? window.app : window.title)
+                        .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                    Text(front ? "\(window.app) · front window" : window.app)
+                        .font(.caption).opacity(0.75)
                 }
             }
             .foregroundStyle(chosen ? .white : .primary)
-            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
             .padding(.horizontal, 10)
             .background(
                 chosen ? AnyShapeStyle(Self.accent) : AnyShapeStyle(.quaternary.opacity(0.6)),
                 in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(window.title.isEmpty ? window.app : window.title), \(window.app)")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 

@@ -7,6 +7,8 @@ struct WindowRef: Hashable, Identifiable {
     let id: CGWindowID
     let app: String
     let title: String
+    /// The owning process, used only to show the app’s icon beside the row.
+    var pid: pid_t = 0
 
     var name: String { title.isEmpty ? app : "“\(title)” in \(app)" }
 
@@ -78,13 +80,39 @@ final class WindowWatcher {
             let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         else { return [] }
         let skipped = [Bundle.main.bundleIdentifier, SignedProcess.skydive.rawValue]
-        return content.windows.compactMap { window in
+        let found: [WindowRef] = content.windows.compactMap { window in
             guard window.windowLayer == 0, window.frame.width >= 200, window.frame.height >= 120,
                 let app = window.owningApplication, !skipped.contains(app.bundleIdentifier),
                 !app.applicationName.isEmpty
             else { return nil }
-            return WindowRef(id: window.windowID, app: app.applicationName, title: window.title ?? "")
+            return WindowRef(
+                id: window.windowID, app: app.applicationName, title: window.title ?? "", pid: app.processID)
         }
+        return arrange(found, frontToBack: frontToBack())
+    }
+
+    /// Put the window used most recently first, and drop an app’s untitled
+    /// helper windows when it also has a titled one, so the list stays short.
+    nonisolated static func arrange(_ windows: [WindowRef], frontToBack order: [CGWindowID]) -> [WindowRef] {
+        let titled = Set(windows.filter { !$0.title.isEmpty }.map(\.app))
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return
+            windows
+            .filter { !$0.title.isEmpty || !titled.contains($0.app) }
+            .enumerated()
+            .sorted { left, right in
+                let a = rank[left.element.id] ?? Int.max
+                let b = rank[right.element.id] ?? Int.max
+                return a == b ? left.offset < right.offset : a < b
+            }
+            .map(\.element)
+    }
+
+    /// Window IDs in stacking order, front first. Needs no permission.
+    private static func frontToBack() -> [CGWindowID] {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }
     }
 
     private let id: CGWindowID

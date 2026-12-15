@@ -24,6 +24,8 @@ final class SleepModel {
     var trigger = Trigger.timer(minutes: 1)
     /// Minutes before giving up on a trigger that might never happen.
     var limit = 30
+    /// Seconds a watched window must stay unchanged before it counts as done.
+    var stillSeconds = Trigger.stillChoices[0]
     var windows: [WindowRef] = []
     var hasScreenAccess = WindowWatcher.hasAccess
     /// Seconds the watched window has been still, while asleep.
@@ -91,7 +93,6 @@ final class SleepModel {
                 watcher = created
             }
             let app = try Skydive.running()
-            if Skydive.canSendKeys { record("Before sleep. " + Skydive.snapshot(pid: app.processIdentifier)) }
             stage = .quitting
             note("Asked Skydive to quit")
             let bundle = try await Skydive.quit(app)
@@ -125,7 +126,6 @@ final class SleepModel {
                 paused = Skydive.isPausedForUsage(pid: pid)
                 checks += 1
             }
-            record("After wake. " + Skydive.snapshot(pid: pid))
             guard paused else {
                 stage = .finished("Message sent. Check Skydive for the reply.")
                 return
@@ -164,7 +164,14 @@ final class SleepModel {
             let awake = ProcessInfo.processInfo.beginActivity(
                 options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Watching a window for Tandem")
             defer { ProcessInfo.processInfo.endActivity(awake) }
+            let needed = Double(stillSeconds)
             var stillness = Stillness()
+            // Evidence for tuning: a gap close to the chosen length means it was nearly too short.
+            defer {
+                record(
+                    "Longest quiet gap before the window changed again: \(Int(stillness.longestGap)) s, with \(stillSeconds) s needed"
+                )
+            }
             var next = start
             while Date() < end {
                 if wakeRequested { return .wokenEarly }
@@ -175,7 +182,7 @@ final class SleepModel {
                     case .unavailable: break
                     case .frame(let pixels):
                         stillFor = stillness.add(pixels, at: Date())
-                        if stillFor >= Trigger.stillSeconds { return .met }
+                        if stillFor >= needed { return .met }
                     }
                 }
                 try await Task.sleep(for: .milliseconds(250))
@@ -198,18 +205,6 @@ final class SleepModel {
             note(error.localizedDescription)
             stage = .failed(error.localizedDescription)
         }
-    }
-
-    /// Report whether the composer is reachable right now. Changes nothing in Skydive.
-    func check() {
-        guard !busy else { return }
-        log = []
-        do {
-            note(try Skydive.check())
-        } catch {
-            note(error.localizedDescription)
-        }
-        if let app = try? Skydive.running() { record(Skydive.snapshot(pid: app.processIdentifier)) }
     }
 
     private func note(_ text: String) {

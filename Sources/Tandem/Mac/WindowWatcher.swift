@@ -29,12 +29,16 @@ struct Stillness {
 
     private var references: [[UInt8]] = []
     private var since: Date?
+    /// The longest the window sat unchanged before changing again. Logged after
+    /// each watch to show whether the chosen stillness length was long enough.
+    private(set) var longestGap: TimeInterval = 0
 
     /// Record a frame and return how long the window has been still.
     mutating func add(_ frame: [UInt8], at now: Date) -> TimeInterval {
         if let since, references.contains(where: { Self.same($0, frame) }) {
             return now.timeIntervalSince(since)
         }
+        if let since { longestGap = max(longestGap, now.timeIntervalSince(since)) }
         // A new picture restarts the clock. Keep the previous one so that an
         // alternating pair settles, but a third picture drops both.
         references = references.count == 1 ? references + [frame] : [frame]

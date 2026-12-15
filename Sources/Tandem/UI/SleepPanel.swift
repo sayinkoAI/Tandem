@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SleepPanel: View {
-    static let size = CGSize(width: 340, height: 780)
+    static let size = CGSize(width: 340, height: 800)
     private static let accent = LinearGradient(
         colors: [Color(red: 0.37, green: 0.33, blue: 0.89), Color(red: 0.29, green: 0.24, blue: 0.78)],
         startPoint: .leading, endPoint: .trailing)
@@ -54,7 +54,18 @@ struct SleepPanel: View {
                     }
                     if model.trigger.needsLimit {
                         HStack(spacing: 8) {
+                            Text("Still for").font(.caption).foregroundStyle(.secondary).fixedSize()
+                                .frame(width: 74, alignment: .leading)
+                            ForEach(Trigger.stillChoices, id: \.self) { seconds in
+                                chip(Trigger.stillLabel(seconds), chosen: model.stillSeconds == seconds, height: 26)
+                                {
+                                    model.stillSeconds = seconds
+                                }
+                            }
+                        }
+                        HStack(spacing: 8) {
                             Text("Give up after").font(.caption).foregroundStyle(.secondary).fixedSize()
+                                .frame(width: 74, alignment: .leading)
                             ForEach(Trigger.limits, id: \.self) { minutes in
                                 chip(Trigger.limitLabel(minutes), chosen: model.limit == minutes, height: 26) {
                                     model.limit = minutes
@@ -104,11 +115,6 @@ struct SleepPanel: View {
 
             action
 
-            if !model.busy {
-                Button("Check Skydive’s composer") { model.check() }
-                    .buttonStyle(.link).font(.caption)
-            }
-
             if !model.log.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(model.log.enumerated()), id: \.offset) { _, line in
@@ -146,7 +152,7 @@ struct SleepPanel: View {
                         VStack(spacing: 4) {
                             status("Asleep · watching \(watching)")
                             Text(
-                                "Still for \(Int(model.stillFor)) of \(Int(Trigger.stillSeconds)) s · gives up in \(clock)"
+                                "Still for \(Int(model.stillFor)) of \(model.stillSeconds) s · gives up in \(clock)"
                             )
                             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
                         }

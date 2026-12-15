@@ -4,14 +4,14 @@ import Foundation
 /// same for any app: nothing here knows about a particular program.
 enum Trigger: Hashable, Identifiable {
     case timer(minutes: Int)
-    /// The window has shown no new picture for `stillSeconds`.
+    /// The window has shown no new picture for the chosen stillness length.
     case window(WindowRef)
 
     enum Outcome { case met, wokenEarly, timedOut, sourceGone }
 
     static let timers: [Trigger] = [1, 5, 15, 30].map { .timer(minutes: $0) }
-    /// How long a window must stay unchanged before it counts as done.
-    static let stillSeconds: TimeInterval = 20
+    /// Choices for how long a window must stay unchanged before it counts as done, in seconds.
+    static let stillChoices = [20, 60, 300]
     /// Time limits offered for triggers that might never happen, in minutes.
     static let limits = [15, 30, 60, 120]
 
@@ -66,6 +66,10 @@ enum Trigger: Hashable, Identifiable {
     /// note the reason is sent alone, so Skydive still learns why it is back.
     func wakeText(_ message: String, outcome: Outcome) -> String {
         message.isEmpty ? "Tandem woke you up: \(fact(outcome))." : "\(message) [Tandem: \(fact(outcome)).]"
+    }
+
+    static func stillLabel(_ seconds: Int) -> String {
+        seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min"
     }
 
     static func limitLabel(_ minutes: Int) -> String {

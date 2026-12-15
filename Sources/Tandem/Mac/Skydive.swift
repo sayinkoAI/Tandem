@@ -255,16 +255,6 @@ enum Skydive {
         return "Skydive exposed \(roots.count) window(s) and \(list)."
     }
 
-    /// Look for the composer in the running Skydive without focusing or typing.
-    static func check() throws -> String {
-        guard AXIsProcessTrusted() else { throw TandemError("Tandem needs Accessibility access to check.") }
-        let pid = try running().processIdentifier
-        guard let field = try composer(pid: pid) else {
-            throw TandemError("No empty “\(placeholder)” field found. \(describe(pid: pid))")
-        }
-        return "Composer found. Its Return action is \(offersConfirm(field) ? "offered" : "not offered")."
-    }
-
     /// The structure Skydive exposes: roles, identifiers, placeholders and counts.
     /// Never text values. Window and control labels are cut to 40 characters.
     static func snapshot(pid: pid_t) -> String {

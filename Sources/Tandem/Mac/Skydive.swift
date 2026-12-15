@@ -177,6 +177,44 @@ enum Skydive {
         return match
     }
 
+    /// The Continue button of Skydive’s usage-pause banner: a “Usage” label and a
+    /// “Continue” button side by side, as seen in live runs on 15 December 2026.
+    nonisolated static func findUsagePause<Node>(in roots: [Node], attribute: (Node, String) -> Any?) -> Node? {
+        var remaining = roots
+        var budget = 4000
+        while let node = remaining.popLast(), budget > 0 {
+            budget -= 1
+            guard let children = attribute(node, kAXChildrenAttribute) as? [Node] else { continue }
+            let labelled = children.contains {
+                attribute($0, kAXRoleAttribute) as? String == kAXStaticTextRole
+                    && attribute($0, kAXDescriptionAttribute) as? String == "Usage"
+            }
+            let button = children.first {
+                attribute($0, kAXRoleAttribute) as? String == kAXButtonRole
+                    && attribute($0, kAXDescriptionAttribute) as? String == "Continue"
+                    && attribute($0, kAXEnabledAttribute) as? Bool != false
+            }
+            if labelled, let button { return button }
+            remaining.append(contentsOf: children)
+        }
+        return nil
+    }
+
+    static func isPausedForUsage(pid: pid_t) -> Bool {
+        findUsagePause(in: windows(pid: pid)) { attribute($0, $1) } != nil
+    }
+
+    /// Press Continue on the usage-pause banner. Returns false when there is no banner.
+    static func continuePastUsagePause(pid: pid_t) throws -> Bool {
+        guard let button = findUsagePause(in: windows(pid: pid), attribute: { attribute($0, $1) }) else {
+            return false
+        }
+        guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
+            throw TandemError("Skydive’s Continue button didn’t respond. Press it yourself.")
+        }
+        return true
+    }
+
     private static func composer(pid: pid_t) throws -> AXUIElement? {
         try findComposer(in: windows(pid: pid)) { attribute($0, $1) }
     }

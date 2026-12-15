@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SleepPanel: View {
-    static let size = CGSize(width: 340, height: 430)
+    static let size = CGSize(width: 340, height: 500)
     private static let accent = LinearGradient(
         colors: [Color(red: 0.37, green: 0.33, blue: 0.89), Color(red: 0.29, green: 0.24, blue: 0.78)],
         startPoint: .leading, endPoint: .trailing)
@@ -35,6 +35,17 @@ struct SleepPanel: View {
                         ? "Pasted and sent once after Skydive reopens." : "Skydive reopens with no text."
                 )
                 .font(.caption).foregroundStyle(.secondary)
+            }
+
+            if model.sendsMessage {
+                Toggle(isOn: $model.continuePastPause) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Continue past Skydive’s usage pause").font(.callout)
+                        Text("Can spend credits beyond the pause.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.checkbox)
+                .disabled(model.busy)
             }
 
             if model.sendsMessage && !model.hasAccess {
@@ -93,6 +104,17 @@ struct SleepPanel: View {
         case .finished(let text):
             VStack(alignment: .leading, spacing: 8) {
                 Label(text, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                sleepButton("Sleep again")
+            }
+        case .paused:
+            VStack(alignment: .leading, spacing: 8) {
+                Label(
+                    "Skydive is paused at its usage limit. The message is waiting behind it.",
+                    systemImage: "pause.circle.fill"
+                )
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                Button("Continue in Skydive") { model.pressContinue() }
                 sleepButton("Sleep again")
             }
         case .failed(let text):

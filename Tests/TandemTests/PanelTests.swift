@@ -15,6 +15,7 @@ import Testing
                 "finished", .finished("Message sent. Check Skydive for the reply."),
                 ["Sent with the field’s Return action"]
             ),
+            ("paused", .paused, ["Sent with a Return key sent to Skydive", "Skydive paused for its usage limit"]),
             ("failed", .failed("Skydive isn’t open. Open it, then try again."), []),
         ]
         for (name, stage, log) in stages {

@@ -11,6 +11,8 @@ final class SleepModel {
         case asleep(until: Date)
         case waking
         case finished(String)
+        /// The message is in, but Skydive is holding it behind its usage-limit banner.
+        case paused
         case failed(String)
     }
 
@@ -23,13 +25,17 @@ final class SleepModel {
     var message = SleepModel.defaultMessage
     var log: [String] = []
     var hasAccess = Skydive.canSendKeys
+    /// Off by default: pressing Continue for the owner spends credits past Skydive’s pause.
+    var continuePastPause = UserDefaults.standard.bool(forKey: "continuePastUsagePause") {
+        didSet { UserDefaults.standard.set(continuePastPause, forKey: "continuePastUsagePause") }
+    }
 
     private var wakeRequested = false
 
     var busy: Bool {
         switch stage {
         case .quitting, .asleep, .waking: true
-        case .idle, .finished, .failed: false
+        case .idle, .finished, .paused, .failed: false
         }
     }
 
@@ -86,12 +92,46 @@ final class SleepModel {
                 throw error
             }
             note("Sent with \(delivery.rawValue)")
-            // Skydive can pause for a usage limit right after a relaunch. Record what it shows.
-            try? await Task.sleep(for: .seconds(2))
-            record("After wake. " + Skydive.snapshot(pid: reopened.processIdentifier))
-            stage = .finished("Message sent. Check Skydive for the reply.")
+            // Skydive can pause for its usage limit right after a relaunch and hold the message.
+            let pid = reopened.processIdentifier
+            var paused = false
+            var checks = 0
+            while !paused && checks < 16 {
+                try? await Task.sleep(for: .milliseconds(250))
+                paused = Skydive.isPausedForUsage(pid: pid)
+                checks += 1
+            }
+            record("After wake. " + Skydive.snapshot(pid: pid))
+            guard paused else {
+                stage = .finished("Message sent. Check Skydive for the reply.")
+                return
+            }
+            note("Skydive paused for its usage limit")
+            guard continuePastPause else {
+                stage = .paused
+                return
+            }
+            _ = try Skydive.continuePastUsagePause(pid: pid)
+            note("Pressed Continue in Skydive")
+            stage = .finished("Message sent. Tandem pressed Continue on Skydive’s usage pause.")
         } catch {
             note("Stopped: \(error.localizedDescription)")
+            stage = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Press Continue on Skydive’s usage pause, at the owner’s request.
+    func pressContinue() {
+        do {
+            let app = try Skydive.running()
+            if try Skydive.continuePastUsagePause(pid: app.processIdentifier) {
+                note("Pressed Continue in Skydive")
+                stage = .finished("Continued. Check Skydive for the reply.")
+            } else {
+                stage = .finished("Skydive is no longer paused.")
+            }
+        } catch {
+            note(error.localizedDescription)
             stage = .failed(error.localizedDescription)
         }
     }

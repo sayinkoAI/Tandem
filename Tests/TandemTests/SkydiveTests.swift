@@ -49,6 +49,27 @@ final class Node {
         #expect(try find([launcher, backdrop]) === field)
     }
 
+    @Test func findsTheContinueButtonOnlyBesideTheUsageLabel() {
+        func pause(_ roots: [Node]) -> Node? { Skydive.findUsagePause(in: roots) { $0.values[$1] } }
+        let button = Node(kAXButtonRole, [kAXDescriptionAttribute: "Continue", kAXEnabledAttribute: true])
+        let banner = Node(
+            kAXGroupRole, children: [Node(kAXStaticTextRole, [kAXDescriptionAttribute: "Usage"]), button])
+        let launcher = Node(
+            kAXWindowRole,
+            children: [
+                Node(
+                    kAXGroupRole,
+                    children: [Node(kAXButtonRole, [kAXDescriptionAttribute: "Stop Skydive"]), banner])
+            ])
+        #expect(pause([launcher]) === button)
+
+        let unrelated = Node(
+            kAXWindowRole,
+            children: [Node(kAXGroupRole, children: [Node(kAXButtonRole, [kAXDescriptionAttribute: "Continue"])])])
+        #expect(pause([unrelated]) == nil)
+        #expect(pause([]) == nil)
+    }
+
     @Test func ignoresFieldsThatAreNotTheEmptyComposer() throws {
         let window = Node(
             kAXWindowRole,

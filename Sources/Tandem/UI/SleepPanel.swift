@@ -16,7 +16,8 @@ struct SleepPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Text(model.showsSettings ? "Settings" : "Tandem").font(.title3.weight(.semibold))
-                Spacer()
+                // The empty stretch of the header is the handle for moving the panel.
+                DragHandle().frame(maxWidth: .infinity, minHeight: 28).help("Drag to move Tandem")
                 Button {
                     model.showsSettings.toggle()
                 } label: {
@@ -324,7 +325,20 @@ struct SleepPanel: View {
     }
 }
 
-final class FloatingPanel: NSPanel {
+/// Dragging this view moves the window it is in.
+struct DragHandle: NSViewRepresentable {
+    final class Handle: NSView {
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    }
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) {}
+}
+
+final class FloatingPanel: NSPanel, NSWindowDelegate {
+    private static let originKey = "panelOrigin"
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -343,6 +357,25 @@ final class FloatingPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         contentView = NSHostingView(rootView: SleepPanel(model: model) { [weak self] in self?.orderOut(nil) })
+        delegate = self
+    }
+
+    /// Remember where the panel was dragged to.
+    func windowDidMove(_ notification: Notification) {
+        UserDefaults.standard.set(NSStringFromPoint(frame.origin), forKey: Self.originKey)
+    }
+
+    /// Show the panel where it was last left, or under the menu bar icon the
+    /// first time or when that spot is no longer on a screen.
+    func place(under button: NSStatusBarButton?) {
+        if let saved = UserDefaults.standard.string(forKey: Self.originKey) {
+            let spot = NSRect(origin: NSPointFromString(saved), size: frame.size)
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersection(spot).height >= 120 }) {
+                setFrameOrigin(spot.origin)
+                return
+            }
+        }
+        anchor(to: button)
     }
 
     func anchor(to button: NSStatusBarButton?) {

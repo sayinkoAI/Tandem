@@ -31,7 +31,7 @@ final class TandemMain: NSObject, NSApplicationDelegate {
         if panel.isVisible {
             panel.orderOut(nil)
         } else {
-            panel.anchor(to: item?.button)
+            panel.place(under: item?.button)
             panel.makeKeyAndOrderFront(nil)
         }
     }

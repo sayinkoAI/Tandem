@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct SleepPanel: View {
-    static let size = CGSize(width: 340, height: 500)
+    static let size = CGSize(width: 340, height: 560)
     private static let accent = LinearGradient(
         colors: [Color(red: 0.37, green: 0.33, blue: 0.89), Color(red: 0.29, green: 0.24, blue: 0.78)],
         startPoint: .leading, endPoint: .trailing)
@@ -20,6 +20,29 @@ struct SleepPanel: View {
                 Button(action: close) { Image(systemName: "xmark") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .accessibilityLabel("Close")
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Wake after").font(.subheadline.weight(.semibold))
+                HStack(spacing: 8) {
+                    ForEach(Trigger.timers) { trigger in
+                        let chosen = model.trigger == trigger
+                        Button {
+                            model.trigger = trigger
+                        } label: {
+                            Text(trigger.label)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(chosen ? .white : .primary)
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .background(
+                                    chosen ? AnyShapeStyle(Self.accent) : AnyShapeStyle(.quaternary.opacity(0.6)),
+                                    in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(chosen ? .isSelected : [])
+                    }
+                }
+                .disabled(model.busy)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -88,14 +111,14 @@ struct SleepPanel: View {
     @ViewBuilder private var action: some View {
         switch model.stage {
         case .idle:
-            sleepButton("Sleep for 1 minute")
+            sleepButton(model.trigger.summary)
         case .quitting:
             status("Quitting Skydive…")
         case .asleep(let until):
             VStack(spacing: 8) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let left = max(0, Int(until.timeIntervalSince(context.date).rounded(.up)))
-                    status("Asleep · waking in \(left) s")
+                    status("Asleep · waking in \(left / 60):\(String(format: "%02d", left % 60))")
                 }
                 Button("Wake now") { model.wakeNow() }
             }

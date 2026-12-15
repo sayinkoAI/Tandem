@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// One hard-coded flow: quit Skydive, wait a minute, reopen it, send the message.
+/// The sleep flow: quit Skydive, wait for the trigger, reopen it, send the message.
 @MainActor
 @Observable
 final class SleepModel {
@@ -16,12 +16,12 @@ final class SleepModel {
         case failed(String)
     }
 
-    static let wait: TimeInterval = 60
     static let defaultMessage = "Tandem woke you up. Reply “Ready” and take no other action."
     static let logFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Tandem.log")
 
     var stage: Stage = .idle
+    var trigger = Trigger.timer(minutes: 1)
     var message = SleepModel.defaultMessage
     var log: [String] = []
     var hasAccess = Skydive.canSendKeys
@@ -70,14 +70,17 @@ final class SleepModel {
             let bundle = try await Skydive.quit(app)
             note("Skydive quit")
 
-            let until = Date().addingTimeInterval(Self.wait)
-            stage = .asleep(until: until)
-            while Date() < until && !wakeRequested {
+            let trigger = trigger
+            let start = Date()
+            stage = .asleep(until: trigger.end(from: start))
+            while !wakeRequested && !trigger.isMet(since: start, now: Date()) {
                 try await Task.sleep(for: .milliseconds(250))
             }
+            let outcome: Trigger.Outcome = wakeRequested ? .wokenEarly : .met
 
             stage = .waking
-            note(wakeRequested ? "Woken early" : "Timer finished")
+            let fact = trigger.fact(outcome)
+            note(fact.prefix(1).uppercased() + fact.dropFirst())
             let reopened = try await Skydive.open(bundle)
             note("Skydive reopened")
             guard !text.isEmpty else {
@@ -86,7 +89,9 @@ final class SleepModel {
             }
             let delivery: Skydive.Delivery
             do {
-                delivery = try await Skydive.deliver(text, to: reopened) { note($0) }
+                delivery = try await Skydive.deliver(
+                    trigger.wakeText(text, outcome: outcome), to: reopened
+                ) { note($0) }
             } catch {
                 record(Skydive.snapshot(pid: reopened.processIdentifier))
                 throw error

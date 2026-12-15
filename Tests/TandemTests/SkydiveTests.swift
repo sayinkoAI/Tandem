@@ -37,6 +37,18 @@ final class Node {
         #expect(try find([window]) === field)
     }
 
+    /// The shape Skydive exposed in a live run on 15 December 2026.
+    @Test func acceptsAComposerThatReportsNoEnabledState() throws {
+        let field = Node(
+            kAXTextAreaRole,
+            [kAXPlaceholderValueAttribute: Skydive.placeholder, kAXNumberOfCharactersAttribute: 0])
+        let launcher = Node(
+            kAXWindowRole, [kAXSubroleAttribute: kAXSystemDialogSubrole, kAXModalAttribute: false],
+            children: [Node(kAXGroupRole, children: [Node(kAXScrollAreaRole, children: [field])])])
+        let backdrop = Node(kAXWindowRole, [kAXSubroleAttribute: kAXSystemDialogSubrole, kAXModalAttribute: false])
+        #expect(try find([launcher, backdrop]) === field)
+    }
+
     @Test func ignoresFieldsThatAreNotTheEmptyComposer() throws {
         let window = Node(
             kAXWindowRole,

@@ -162,7 +162,8 @@ enum Skydive {
             if role == kAXTextFieldRole || role == kAXTextAreaRole {
                 guard attribute(node, kAXPlaceholderValueAttribute) as? String == placeholder,
                     subrole != kAXSecureTextFieldSubrole,
-                    attribute(node, kAXEnabledAttribute) as? Bool == true,
+                    // Skydive’s composer reports no enabled state at all, so only an explicit “disabled” rules it out.
+                    attribute(node, kAXEnabledAttribute) as? Bool != false,
                     attribute(node, kAXNumberOfCharactersAttribute) as? Int == 0
                 else { continue }
                 guard match == nil else {

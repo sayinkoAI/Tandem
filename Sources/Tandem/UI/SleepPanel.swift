@@ -74,6 +74,15 @@ struct SleepPanel: View {
                 }
             }
             .pickerStyle(.segmented).labelsHidden()
+            if model.provider == .custom {
+                settingField("Address, such as https://example.com/v1/decisions", text: $model.customEndpoint)
+                Text("Any service that accepts the shared decision request works.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                Text("Model").font(.caption).foregroundStyle(.secondary)
+                settingField(Judge.defaultModel, text: $model.modelName)
+            }
             if model.hasKey {
                 Label("A key for \(model.provider.name) is saved.", systemImage: "key.fill").font(.callout)
                 HStack {
@@ -159,7 +168,7 @@ struct SleepPanel: View {
                         Text(
                             model.criterion.isEmpty
                                 ? "Say what the window shows when the job is done, to have it checked before waking."
-                                : "Sends this window, then and now, and your note to \(model.provider.name) each time it goes still."
+                                : "Sends this window, then and now, and your note to \(model.serviceName) each time it goes still."
                         )
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
@@ -303,6 +312,15 @@ struct SleepPanel: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(window.title.isEmpty ? window.app : window.title), \(window.app)")
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private func settingField(_ prompt: String, text: Binding<String>) -> some View {
+        TextField(prompt, text: text)
+            .textFieldStyle(.plain)
+            .font(.callout)
+            .autocorrectionDisabled()
+            .padding(8)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func sleepButton(_ title: String) -> some View {

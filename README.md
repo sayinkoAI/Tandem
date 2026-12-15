@@ -54,7 +54,7 @@ When the window then goes still, Tandem asks [Jev](https://docs.aimlapi.com/api-
 
 Each request carries two pictures of the window (when the wait began and now), the app name, the window title, the agent's note and how long it has been watching. Nothing is sent unless **Finished when** is filled in, and nothing is sent while the window is still changing.
 
-Open settings with the gear button to choose OpenRouter or AI/ML API, paste a key and test it. The key is stored in the login keychain. The test asks a text-only question and sends no picture.
+Open settings with the gear button to choose OpenRouter, AI/ML API or a custom address, paste a key and test it. Decision services share one request shape (`model`, `state`, `questions`, `assets`), so any service that accepts it can be used by typing its address and model name. A custom address must be HTTPS unless it is on this Mac. The key is stored in the login keychain. The test asks a text-only question and sends no picture.
 
 ## How an agent uses it
 

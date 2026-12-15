@@ -63,7 +63,13 @@ import Testing
     }
 
     @Test func theSecondOpinionRequestCarriesBothPicturesTheContextAndOneYesOrNoQuestion() throws {
-        let judge = Judge(provider: .aimlapi, key: "test-key")
+        let judge = Judge(
+            name: "Test", endpoint: try Judge.endpoint(from: " https://api.aimlapi.com/v1/decisions "),
+            model: "typesafe/jev-1.14", key: "test-key")
+        // A custom service must be HTTPS unless it runs on this Mac.
+        #expect(throws: TandemError.self) { try Judge.endpoint(from: "http://example.com/v1/decisions") }
+        #expect(throws: TandemError.self) { try Judge.endpoint(from: "not an address") }
+        #expect(try Judge.endpoint(from: "http://localhost:8080/v1/decisions").port == 8080)
         let context = Judge.Context(
             app: "Rex", title: "tandem", note: "Check the tests.", watchedSeconds: 95, stillSeconds: 20,
             before: Data([9]), now: Data([1, 2, 3]))

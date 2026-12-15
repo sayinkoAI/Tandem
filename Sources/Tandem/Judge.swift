@@ -7,9 +7,12 @@ import Security
 /// whether it shows what the agent said "finished" looks like. The answer is a
 /// probability from 0 to 1.
 struct Judge {
+    /// Where to send the question. Decision services share one request shape
+    /// (`model`, `state`, `questions`, `assets`), so any compatible endpoint works.
     enum Provider: String, CaseIterable, Identifiable {
         case openRouter
         case aimlapi
+        case custom
 
         var id: String { rawValue }
 
@@ -17,15 +20,35 @@ struct Judge {
             switch self {
             case .openRouter: "OpenRouter"
             case .aimlapi: "AI/ML API"
+            case .custom: "Custom"
             }
         }
 
-        var endpoint: URL {
+        /// The preset address, or nil for a custom service the owner types in.
+        var endpoint: String? {
             switch self {
-            case .openRouter: URL(string: "https://openrouter.ai/api/v1/decisions")!
-            case .aimlapi: URL(string: "https://api.aimlapi.com/v1/decisions")!
+            case .openRouter: "https://openrouter.ai/api/v1/decisions"
+            case .aimlapi: "https://api.aimlapi.com/v1/decisions"
+            case .custom: nil
             }
         }
+    }
+
+    /// Check a typed address. The key and pictures travel to it, so it must be
+    /// HTTPS unless it is a service running on this Mac.
+    static func endpoint(from text: String) throws -> URL {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), let host = url.host,
+            !host.isEmpty
+        else {
+            throw TandemError(
+                "Enter the full address of the decision service, such as https://example.com/v1/decisions.")
+        }
+        let local = ["localhost", "127.0.0.1", "::1"].contains(host.lowercased())
+        guard scheme == "https" || (scheme == "http" && local) else {
+            throw TandemError("The decision service address must start with https://.")
+        }
+        return url
     }
 
     enum Verdict: Equatable {
@@ -46,11 +69,14 @@ struct Judge {
     }
 
     /// The Jev version that accepts pictures.
-    static let model = "typesafe/jev-1.14"
+    static let defaultModel = "typesafe/jev-1.14"
     /// The provider accepts pictures from 256 to 1568 pixels on each side.
     static let sides = 256...1568
 
-    let provider: Provider
+    /// Shown in messages, for example "OpenRouter" or the custom service’s host.
+    let name: String
+    let endpoint: URL
+    let model: String
     let key: String
 
     /// What Tandem knows about the wait, sent alongside the pictures.
@@ -69,7 +95,7 @@ struct Judge {
     /// Build the request. With no context it is a text-only check that the key works.
     func request(question: String, context: Context?) throws -> URLRequest {
         var body: [String: Any] = [
-            "model": Self.model,
+            "model": model,
             "state": "A check that this key works.",
             "questions": ["finished": ["type": "noul", "instructions": question]],
         ]
@@ -92,7 +118,7 @@ struct Judge {
                     "seconds_unchanged": context.stillSeconds,
                 ] as [String: Any]
         }
-        var request = URLRequest(url: provider.endpoint)
+        var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 30
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -122,7 +148,7 @@ struct Judge {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             let detail = String(decoding: data.prefix(200), as: UTF8.self)
-            throw TandemError("\(provider.name) answered \(status). \(detail)")
+            throw TandemError("\(name) answered \(status). \(detail)")
         }
         return try Self.probability(from: data)
     }

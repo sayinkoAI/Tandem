@@ -39,6 +39,14 @@ final class SleepModel {
             loadKeyState()
         }
     }
+    /// The address of a custom decision service, used when `provider` is `.custom`.
+    var customEndpoint = UserDefaults.standard.string(forKey: "judgeEndpoint") ?? "" {
+        didSet { UserDefaults.standard.set(customEndpoint, forKey: "judgeEndpoint") }
+    }
+    /// The model to ask. Editable because each service names its models its own way.
+    var modelName = UserDefaults.standard.string(forKey: "judgeModel") ?? Judge.defaultModel {
+        didSet { UserDefaults.standard.set(modelName, forKey: "judgeModel") }
+    }
     var hasKey = false
     /// The key being typed in settings, before it is saved. Held here because
     /// Apple’s Command Line Tools can’t build SwiftUI’s own view state.
@@ -88,6 +96,20 @@ final class SleepModel {
         }
     }
 
+    /// Where pictures would go, for the line under "Finished when".
+    var serviceName: String {
+        provider == .custom ? (URL(string: customEndpoint)?.host ?? "your custom service") : provider.name
+    }
+
+    /// The decision service as currently set up, or nil when no key is saved.
+    private func makeJudge() throws -> Judge? {
+        guard let key = KeyStore.load(provider) else { return nil }
+        let model = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Judge(
+            name: serviceName, endpoint: try Judge.endpoint(from: provider.endpoint ?? customEndpoint),
+            model: model.isEmpty ? Judge.defaultModel : model, key: key)
+    }
+
     func loadKeyState() {
         hasKey = KeyStore.load(provider) != nil
         keyStatus = ""
@@ -113,10 +135,10 @@ final class SleepModel {
 
     /// Ask one text-only question to prove the saved key works. Sends no picture.
     func testKey() async {
-        guard let key = KeyStore.load(provider) else { return }
         keyStatus = "Checking…"
         do {
-            _ = try await Judge(provider: provider, key: key).ask("Is 2 greater than 1?", context: nil)
+            guard let judge = try makeJudge() else { return }
+            _ = try await judge.ask("Is 2 greater than 1?", context: nil)
             keyStatus = "The key works."
         } catch {
             keyStatus = error.localizedDescription
@@ -138,6 +160,8 @@ final class SleepModel {
             guard Skydive.canSendKeys else {
                 throw TandemError("Tandem needs Accessibility access to wake Skydive with a message.")
             }
+            // A mistyped service address should stop the sleep before Skydive is quit.
+            if !criterion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { _ = try makeJudge() }
             // Prove the window can be seen before Skydive is quit.
             let trigger = trigger
             var watcher: WindowWatcher?
@@ -223,7 +247,7 @@ final class SleepModel {
             defer { ProcessInfo.processInfo.endActivity(awake) }
             let needed = Double(stillSeconds)
             let criterion = criterion.trimmingCharacters(in: .whitespacesAndNewlines)
-            let judge = criterion.isEmpty ? nil : KeyStore.load(provider).map { Judge(provider: provider, key: $0) }
+            let judge = criterion.isEmpty ? nil : try makeJudge()
             verdict = nil
             // Kept from the first sample, so the service can compare then with now.
             var before: Data?

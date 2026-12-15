@@ -17,7 +17,7 @@ struct SleepPanel: View {
             HStack(spacing: 12) {
                 Text(model.showsSettings ? "Settings" : "Tandem").font(.title3.weight(.semibold))
                 // The empty stretch of the header is the handle for moving the panel.
-                DragHandle().frame(maxWidth: .infinity, minHeight: 28).help("Drag to move Tandem")
+                DragHandle().frame(maxWidth: .infinity).frame(height: 28).help("Drag to move Tandem")
                 Button {
                     model.showsSettings.toggle()
                 } label: {

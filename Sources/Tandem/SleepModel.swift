@@ -8,7 +8,8 @@ final class SleepModel {
     enum Stage: Equatable {
         case idle
         case quitting
-        case asleep(until: Date)
+        /// `watching` names the app whose window is being watched, when there is one.
+        case asleep(until: Date, watching: String?)
         case waking
         case finished(String)
         /// The message is in, but Skydive is holding it behind its usage-limit banner.
@@ -22,6 +23,12 @@ final class SleepModel {
 
     var stage: Stage = .idle
     var trigger = Trigger.timer(minutes: 1)
+    /// Minutes before giving up on a trigger that might never happen.
+    var limit = 30
+    var windows: [WindowRef] = []
+    var hasScreenAccess = WindowWatcher.hasAccess
+    /// Seconds the watched window has been still, while asleep.
+    var stillFor: TimeInterval = 0
     var message = SleepModel.defaultMessage
     var log: [String] = []
     var hasAccess = Skydive.canSendKeys
@@ -46,6 +53,20 @@ final class SleepModel {
         if current != hasAccess { hasAccess = current }
     }
 
+    /// Keep the window list current while the panel is idle.
+    func refresh() async {
+        refreshAccess()
+        let screen = WindowWatcher.hasAccess
+        if screen != hasScreenAccess { hasScreenAccess = screen }
+        guard !busy else { return }
+        let found = await WindowWatcher.windows()
+        if found.map(\.id) != windows.map(\.id) || found.map(\.name) != windows.map(\.name) { windows = found }
+        if case .window(let chosen) = trigger {
+            // Follow a retitled window, and fall back to a timer when it closes.
+            trigger = found.first { $0 == chosen }.map(Trigger.window) ?? .timer(minutes: 1)
+        }
+    }
+
     func wakeNow() { wakeRequested = true }
 
     func sleep() {
@@ -63,6 +84,16 @@ final class SleepModel {
                     "Tandem needs Accessibility access to send the message. Grant it, or clear the message to only reopen Skydive."
                 )
             }
+            // Prove the window can be seen before Skydive is quit.
+            let trigger = trigger
+            var watcher: WindowWatcher?
+            if case .window(let window) = trigger {
+                let created = try await WindowWatcher(window)
+                guard case .frame = await created.sample() else {
+                    throw TandemError("Tandem couldn’t see that window. Pick it again.")
+                }
+                watcher = created
+            }
             let app = try Skydive.running()
             if Skydive.canSendKeys { record("Before sleep. " + Skydive.snapshot(pid: app.processIdentifier)) }
             stage = .quitting
@@ -70,13 +101,7 @@ final class SleepModel {
             let bundle = try await Skydive.quit(app)
             note("Skydive quit")
 
-            let trigger = trigger
-            let start = Date()
-            stage = .asleep(until: trigger.end(from: start))
-            while !wakeRequested && !trigger.isMet(since: start, now: Date()) {
-                try await Task.sleep(for: .milliseconds(250))
-            }
-            let outcome: Trigger.Outcome = wakeRequested ? .wokenEarly : .met
+            let outcome = try await wait(for: trigger, watcher: watcher)
 
             stage = .waking
             let fact = trigger.fact(outcome)
@@ -122,6 +147,46 @@ final class SleepModel {
         } catch {
             note("Stopped: \(error.localizedDescription)")
             stage = .failed(error.localizedDescription)
+        }
+    }
+
+    private func wait(for trigger: Trigger, watcher: WindowWatcher?) async throws -> Trigger.Outcome {
+        let start = Date()
+        switch trigger {
+        case .timer(let minutes):
+            let end = start.addingTimeInterval(Double(minutes) * 60)
+            stage = .asleep(until: end, watching: nil)
+            while Date() < end {
+                if wakeRequested { return .wokenEarly }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            return .met
+        case .window(let window):
+            guard let watcher else { throw TandemError("Tandem lost track of that window.") }
+            let end = start.addingTimeInterval(Double(limit) * 60)
+            stillFor = 0
+            stage = .asleep(until: end, watching: window.app)
+            // A window stops redrawing when the display sleeps, which would look like “still”.
+            let awake = ProcessInfo.processInfo.beginActivity(
+                options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Watching a window for Tandem")
+            defer { ProcessInfo.processInfo.endActivity(awake) }
+            var stillness = Stillness()
+            var next = start
+            while Date() < end {
+                if wakeRequested { return .wokenEarly }
+                if Date() >= next {
+                    next = Date().addingTimeInterval(2)
+                    switch await watcher.sample() {
+                    case .gone: return .sourceGone
+                    case .unavailable: break
+                    case .frame(let pixels):
+                        stillFor = stillness.add(pixels, at: Date())
+                        if stillFor >= Trigger.stillSeconds { return .met }
+                    }
+                }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            return .timedOut
         }
     }
 

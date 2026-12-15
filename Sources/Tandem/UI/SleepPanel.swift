@@ -2,12 +2,14 @@ import AppKit
 import SwiftUI
 
 struct SleepPanel: View {
-    static let size = CGSize(width: 340, height: 560)
+    static let size = CGSize(width: 340, height: 700)
     private static let accent = LinearGradient(
         colors: [Color(red: 0.37, green: 0.33, blue: 0.89), Color(red: 0.29, green: 0.24, blue: 0.78)],
         startPoint: .leading, endPoint: .trailing)
 
     @Bindable var model: SleepModel
+    /// Off for rendered previews, which supply their own windows and permissions.
+    var refreshes = true
     let close: () -> Void
 
     var body: some View {
@@ -26,24 +28,43 @@ struct SleepPanel: View {
                 Text("Wake after").font(.subheadline.weight(.semibold))
                 HStack(spacing: 8) {
                     ForEach(Trigger.timers) { trigger in
-                        let chosen = model.trigger == trigger
-                        Button {
-                            model.trigger = trigger
-                        } label: {
-                            Text(trigger.label)
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(chosen ? .white : .primary)
-                                .frame(maxWidth: .infinity, minHeight: 36)
-                                .background(
-                                    chosen ? AnyShapeStyle(Self.accent) : AnyShapeStyle(.quaternary.opacity(0.6)),
-                                    in: RoundedRectangle(cornerRadius: 10))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(chosen ? .isSelected : [])
+                        chip(trigger.label, chosen: model.trigger == trigger) { model.trigger = trigger }
                     }
                 }
-                .disabled(model.busy)
             }
+            .disabled(model.busy)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Or when a window goes still").font(.subheadline.weight(.semibold))
+                if !model.hasScreenAccess {
+                    Text("Watching a window needs Screen Recording access.").font(.caption)
+                    Button("Allow Screen Recording") { WindowWatcher.requestAccess() }
+                } else if model.windows.isEmpty {
+                    Text("No open windows found.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    let rows = VStack(spacing: 6) {
+                        ForEach(model.windows) { window in
+                            windowRow(window)
+                        }
+                    }
+                    if model.windows.count > 3 {
+                        ScrollView { rows }.frame(height: 132)
+                    } else {
+                        rows
+                    }
+                    if model.trigger.needsLimit {
+                        HStack(spacing: 8) {
+                            Text("Give up after").font(.caption).foregroundStyle(.secondary).fixedSize()
+                            ForEach(Trigger.limits, id: \.self) { minutes in
+                                chip(Trigger.limitLabel(minutes), chosen: model.limit == minutes, height: 26) {
+                                    model.limit = minutes
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .disabled(model.busy)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Wake message").font(.subheadline.weight(.semibold))
@@ -101,8 +122,8 @@ struct SleepPanel: View {
         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
         .task {
-            while !Task.isCancelled {
-                model.refreshAccess()
+            while refreshes && !Task.isCancelled {
+                await model.refresh()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -114,11 +135,22 @@ struct SleepPanel: View {
             sleepButton(model.trigger.summary)
         case .quitting:
             status("Quitting Skydive…")
-        case .asleep(let until):
+        case .asleep(let until, let watching):
             VStack(spacing: 8) {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let left = max(0, Int(until.timeIntervalSince(context.date).rounded(.up)))
-                    status("Asleep · waking in \(left / 60):\(String(format: "%02d", left % 60))")
+                    let clock = "\(left / 60):\(String(format: "%02d", left % 60))"
+                    if let watching {
+                        VStack(spacing: 4) {
+                            status("Asleep · watching \(watching)")
+                            Text(
+                                "Still for \(Int(model.stillFor)) of \(Int(Trigger.stillSeconds)) s · gives up in \(clock)"
+                            )
+                            .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    } else {
+                        status("Asleep · waking in \(clock)")
+                    }
                 }
                 Button("Wake now") { model.wakeNow() }
             }
@@ -147,6 +179,45 @@ struct SleepPanel: View {
                 sleepButton("Try again")
             }
         }
+    }
+
+    private func chip(_ title: String, chosen: Bool, height: CGFloat = 36, action: @escaping () -> Void)
+        -> some View
+    {
+        Button(action: action) {
+            Text(title)
+                .font(height < 30 ? .caption.weight(.medium) : .callout.weight(.medium))
+                .foregroundStyle(chosen ? .white : .primary)
+                .frame(maxWidth: .infinity, minHeight: height)
+                .background(
+                    chosen ? AnyShapeStyle(Self.accent) : AnyShapeStyle(.quaternary.opacity(0.6)),
+                    in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+
+    private func windowRow(_ window: WindowRef) -> some View {
+        let chosen = model.trigger == .window(window)
+        return Button {
+            model.trigger = .window(window)
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(window.app).font(.callout.weight(.medium))
+                if !window.title.isEmpty {
+                    Text(window.title).font(.caption).lineLimit(1).truncationMode(.middle)
+                        .opacity(0.75)
+                }
+            }
+            .foregroundStyle(chosen ? .white : .primary)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .padding(.horizontal, 10)
+            .background(
+                chosen ? AnyShapeStyle(Self.accent) : AnyShapeStyle(.quaternary.opacity(0.6)),
+                in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private func sleepButton(_ title: String) -> some View {

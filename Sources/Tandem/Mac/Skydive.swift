@@ -1,0 +1,248 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+/// Quit, reopen and message the signed Skydive app. Reads Accessibility metadata
+/// only: roles, placeholders and character counts, never text values or titles.
+@MainActor
+enum Skydive {
+    nonisolated static let placeholder = "Control computer"
+
+    enum Delivery: String {
+        case fieldReturn = "the field’s Return action"
+        case returnKey = "a Return key sent to Skydive"
+    }
+
+    static var canSendKeys: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
+
+    static func promptForAccess() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+        if let pane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(pane)
+        }
+    }
+
+    static func running() throws -> NSRunningApplication {
+        let identity = SignedProcess.skydive
+        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: identity.rawValue).filter {
+            !$0.isTerminated && identity.matches(pid: $0.processIdentifier)
+        }
+        guard matches.count == 1, let app = matches.first else {
+            throw TandemError("Skydive isn’t open. Open it, then try again.")
+        }
+        return app
+    }
+
+    /// A normal Quit request, never a force quit. Returns the bundle to reopen.
+    static func quit(_ app: NSRunningApplication) async throws -> URL {
+        guard let url = app.bundleURL?.resolvingSymlinksInPath(), SignedProcess.skydive.matches(bundle: url) else {
+            throw TandemError("Couldn’t verify the installed Skydive app. Nothing was quit.")
+        }
+        guard app.terminate() else { throw TandemError("Skydive declined to quit.") }
+        for _ in 0..<150 {
+            if app.isTerminated { return url }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw TandemError("Skydive was asked to quit but is still open after 15 seconds.")
+    }
+
+    static func open(_ url: URL) async throws -> NSRunningApplication {
+        guard SignedProcess.skydive.matches(bundle: url) else {
+            throw TandemError("The Skydive app changed while asleep. It was not reopened.")
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.allowsRunningApplicationSubstitution = false
+        configuration.promptsUserIfNeeded = false
+        configuration.activates = true
+        configuration.addsToRecentItems = false
+        let pid: pid_t = try await withCheckedThrowingContinuation { continuation in
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { app, error in
+                if let app {
+                    continuation.resume(returning: app.processIdentifier)
+                } else {
+                    continuation.resume(
+                        throwing: TandemError(error?.localizedDescription ?? "Skydive did not reopen."))
+                }
+            }
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid), SignedProcess.skydive.matches(pid: pid) else {
+            throw TandemError("Couldn’t verify the reopened Skydive app. No message was sent.")
+        }
+        return app
+    }
+
+    /// Paste the message into Skydive’s empty composer and submit it. Every step
+    /// is reported through `note` so a failed live run says where it stopped.
+    static func deliver(_ message: String, to app: NSRunningApplication, note: (String) -> Void) async throws
+        -> Delivery
+    {
+        let pid = app.processIdentifier
+        var field: AXUIElement?
+        var problem: String?
+        for _ in 0..<80 {
+            guard !app.isTerminated else { throw TandemError("Skydive exited before the message was sent.") }
+            do {
+                field = try composer(pid: pid)
+                problem = nil
+            } catch {
+                problem = error.localizedDescription
+            }
+            if field != nil { break }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        guard let field else {
+            throw TandemError(
+                "\(problem ?? "No empty “\(placeholder)” field appeared within 20 seconds.") \(describe(pid: pid))")
+        }
+        note("Found the empty composer")
+
+        app.activate()
+        AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        try await Task.sleep(for: .milliseconds(300))
+        guard isFocused(field, pid: pid) else {
+            throw TandemError("Couldn’t put the cursor in Skydive’s composer. No message was pasted.")
+        }
+
+        let board = NSPasteboard.general
+        let previous = board.string(forType: .string)
+        board.clearContents()
+        guard board.setString(message, forType: .string) else { throw TandemError("Couldn’t set the clipboard.") }
+        let revision = board.changeCount
+        for event in try keyEvents(CGKeyCode(kVK_ANSI_V), flags: .maskCommand) { event.postToPid(pid) }
+        try await Task.sleep(for: .milliseconds(500))
+        if board.changeCount == revision {
+            board.clearContents()
+            if let previous { board.setString(previous, forType: .string) }
+        }
+
+        let expected = message.utf16.count
+        let pasted = attribute(field, kAXNumberOfCharactersAttribute) as? Int
+        guard pasted == expected, isFocused(field, pid: pid) else {
+            throw TandemError(
+                "The paste didn’t land as expected (composer shows \(pasted.map(String.init) ?? "an unknown number of") characters, expected \(expected)). Nothing was sent."
+            )
+        }
+        note("Pasted the message")
+
+        let delivery: Delivery
+        if offersConfirm(field), AXUIElementPerformAction(field, kAXConfirmAction as CFString) == .success {
+            delivery = .fieldReturn
+        } else {
+            for event in try keyEvents(CGKeyCode(kVK_Return), flags: []) { event.postToPid(pid) }
+            delivery = .returnKey
+        }
+        try await Task.sleep(for: .milliseconds(700))
+        let remaining = attribute(field, kAXNumberOfCharactersAttribute) as? Int
+        if remaining == 0 || remaining == nil {
+            note("Composer cleared after sending")
+        } else {
+            note("Composer still holds \(remaining ?? 0) characters after Return, so it may not have sent")
+        }
+        return delivery
+    }
+
+    /// The one enabled, empty text field showing Skydive’s placeholder. A dialog,
+    /// a sheet or a second candidate is an error, not a guess.
+    nonisolated static func findComposer<Node>(in roots: [Node], attribute: (Node, String) -> Any?) throws
+        -> Node?
+    {
+        var remaining = roots
+        var match: Node?
+        var budget = 4000
+        while let node = remaining.popLast(), budget > 0 {
+            budget -= 1
+            let role = attribute(node, kAXRoleAttribute) as? String
+            let subrole = attribute(node, kAXSubroleAttribute) as? String
+            if role == kAXSheetRole || subrole == kAXDialogSubrole || subrole == kAXSystemDialogSubrole
+                || (role == kAXWindowRole && attribute(node, kAXModalAttribute) as? Bool == true)
+            {
+                throw TandemError("Skydive is showing a dialog, so no message was sent.")
+            }
+            if role == kAXTextFieldRole || role == kAXTextAreaRole {
+                guard attribute(node, kAXPlaceholderValueAttribute) as? String == placeholder,
+                    subrole != kAXSecureTextFieldSubrole,
+                    attribute(node, kAXEnabledAttribute) as? Bool == true,
+                    attribute(node, kAXNumberOfCharactersAttribute) as? Int == 0
+                else { continue }
+                guard match == nil else {
+                    throw TandemError("Skydive shows more than one empty composer, so no message was sent.")
+                }
+                match = node
+            } else if let children = attribute(node, kAXChildrenAttribute) as? [Node] {
+                remaining.append(contentsOf: children)
+            }
+        }
+        return match
+    }
+
+    private static func composer(pid: pid_t) throws -> AXUIElement? {
+        try findComposer(in: windows(pid: pid)) { attribute($0, $1) }
+    }
+
+    private static func windows(pid: pid_t) -> [AXUIElement] {
+        let app = AXUIElementCreateApplication(pid)
+        var windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        // A floating panel can hold focus without being listed as a window.
+        if let focused = element(attribute(app, kAXFocusedWindowAttribute)),
+            !windows.contains(where: { CFEqual($0, focused) })
+        {
+            windows.append(focused)
+        }
+        return windows
+    }
+
+    /// What Skydive exposed, for diagnosing a run where no composer was found.
+    private static func describe(pid: pid_t) -> String {
+        let roots = windows(pid: pid)
+        var remaining = roots
+        var fields: [String] = []
+        var budget = 4000
+        while let node = remaining.popLast(), budget > 0 {
+            budget -= 1
+            let role = attribute(node, kAXRoleAttribute) as? String
+            if role == kAXTextFieldRole || role == kAXTextAreaRole {
+                let placeholder = attribute(node, kAXPlaceholderValueAttribute) as? String ?? "none"
+                let count = (attribute(node, kAXNumberOfCharactersAttribute) as? Int).map(String.init) ?? "?"
+                fields.append("placeholder “\(placeholder.prefix(40))”, \(count) characters")
+            } else if let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
+                remaining.append(contentsOf: children)
+            }
+        }
+        let list = fields.isEmpty ? "no text fields" : fields.prefix(6).joined(separator: "; ")
+        return "Skydive exposed \(roots.count) window(s) and \(list)."
+    }
+
+    private static func isFocused(_ field: AXUIElement, pid: pid_t) -> Bool {
+        guard
+            let focused = element(
+                attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute))
+        else { return false }
+        return CFEqual(focused, field)
+    }
+
+    private static func offersConfirm(_ field: AXUIElement) -> Bool {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(field, &names) == .success else { return false }
+        return (names as? [String])?.contains(kAXConfirmAction) == true
+    }
+
+    private static func attribute(_ object: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(object, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private static func keyEvents(_ key: CGKeyCode, flags: CGEventFlags) throws -> [CGEvent] {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)
+        else { throw TandemError("Couldn’t create the key event.") }
+        down.flags = flags
+        up.flags = flags
+        return [down, up]
+    }
+}

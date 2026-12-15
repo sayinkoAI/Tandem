@@ -1,10 +1,11 @@
 import AppKit
 
-/// Placeholder menu bar app. The sleep-then-wake flow has not been rebuilt yet.
 @main
 @MainActor
 final class TandemMain: NSObject, NSApplicationDelegate {
+    private let model = SleepModel()
     private var item: NSStatusItem?
+    private var panel: FloatingPanel?
 
     static func main() {
         let app = NSApplication.shared
@@ -17,9 +18,20 @@ final class TandemMain: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "moon.stars", accessibilityDescription: "Tandem")
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Quit Tandem", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
         self.item = item
+        panel = FloatingPanel(model: model)
+        toggle()
+    }
+
+    @objc private func toggle() {
+        guard let panel else { return }
+        if panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            panel.anchor(to: item?.button)
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 }

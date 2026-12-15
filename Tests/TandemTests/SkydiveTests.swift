@@ -1,0 +1,58 @@
+import ApplicationServices
+import Testing
+
+@testable import Tandem
+
+/// A stand-in for an Accessibility element.
+final class Node {
+    var values: [String: Any]
+    init(_ role: String, _ values: [String: Any] = [:], children: [Node] = []) {
+        self.values = values
+        self.values[kAXRoleAttribute] = role
+        if !children.isEmpty { self.values[kAXChildrenAttribute] = children }
+    }
+
+    static func composer(placeholder: String = Skydive.placeholder, characters: Int = 0, enabled: Bool = true)
+        -> Node
+    {
+        Node(
+            kAXTextAreaRole,
+            [
+                kAXPlaceholderValueAttribute: placeholder, kAXNumberOfCharactersAttribute: characters,
+                kAXEnabledAttribute: enabled,
+            ])
+    }
+}
+
+@Suite struct SkydiveTests {
+    private func find(_ roots: [Node]) throws -> Node? {
+        try Skydive.findComposer(in: roots) { $0.values[$1] }
+    }
+
+    @Test func findsTheEmptyComposerInsideNestedGroups() throws {
+        let field = Node.composer()
+        let window = Node(
+            kAXWindowRole, [kAXModalAttribute: false],
+            children: [Node(kAXGroupRole, children: [Node(kAXButtonRole), Node(kAXGroupRole, children: [field])])])
+        #expect(try find([window]) === field)
+    }
+
+    @Test func ignoresFieldsThatAreNotTheEmptyComposer() throws {
+        let window = Node(
+            kAXWindowRole,
+            children: [
+                Node.composer(placeholder: "Search"), Node.composer(characters: 4), Node.composer(enabled: false),
+            ])
+        #expect(try find([window]) == nil)
+        #expect(try find([]) == nil)
+    }
+
+    @Test func refusesTwoCandidatesAndDialogs() {
+        let twice = Node(kAXWindowRole, children: [Node.composer(), Node.composer()])
+        #expect(throws: TandemError.self) { try find([twice]) }
+        let sheet = Node(kAXWindowRole, children: [Node(kAXSheetRole), Node.composer()])
+        #expect(throws: TandemError.self) { try find([sheet]) }
+        let modal = Node(kAXWindowRole, [kAXModalAttribute: true], children: [Node.composer()])
+        #expect(throws: TandemError.self) { try find([modal]) }
+    }
+}

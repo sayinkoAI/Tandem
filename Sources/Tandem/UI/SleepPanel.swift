@@ -67,34 +67,36 @@ struct SleepPanel: View {
             .disabled(model.busy)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Wake message").font(.subheadline.weight(.semibold))
-                TextField("No message. Skydive is only reopened.", text: $model.message, axis: .vertical)
+                HStack {
+                    Text("Note to yourself").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    if !model.message.isEmpty && !model.busy {
+                        Button("Clear") { model.message = "" }.buttonStyle(.link).font(.caption)
+                    }
+                }
+                TextField("What should you do when you wake up?", text: $model.message, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .lineLimit(2...4)
+                    .lineLimit(3...6)
                     .padding(10)
                     .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
                     .disabled(model.busy)
-                Text(
-                    model.sendsMessage
-                        ? "Pasted and sent once after Skydive reopens." : "Skydive reopens with no text."
-                )
-                .font(.caption).foregroundStyle(.secondary)
+                Text("You wake with no memory of this chat. Say what you were doing and what to do next.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            if model.sendsMessage {
-                Toggle(isOn: $model.continuePastPause) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Continue past Skydive’s usage pause").font(.callout)
-                        Text("Can spend credits beyond the pause.").font(.caption).foregroundStyle(.secondary)
-                    }
+            Toggle(isOn: $model.continuePastPause) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Continue past Skydive’s usage pause").font(.callout)
+                    Text("Can spend credits beyond the pause.").font(.caption).foregroundStyle(.secondary)
                 }
-                .toggleStyle(.checkbox)
-                .disabled(model.busy)
             }
+            .toggleStyle(.checkbox)
+            .disabled(model.busy)
 
-            if model.sendsMessage && !model.hasAccess {
+            if !model.hasAccess {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Sending the message needs Accessibility access.")
+                    Text("Waking Skydive with a note needs Accessibility access.")
                         .font(.caption)
                     Button("Open Accessibility Settings") { Skydive.promptForAccess() }
                 }

@@ -17,7 +17,6 @@ final class SleepModel {
         case failed(String)
     }
 
-    static let defaultMessage = "Tandem woke you up. Reply “Ready” and take no other action."
     static let logFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Tandem.log")
 
@@ -29,7 +28,8 @@ final class SleepModel {
     var hasScreenAccess = WindowWatcher.hasAccess
     /// Seconds the watched window has been still, while asleep.
     var stillFor: TimeInterval = 0
-    var message = SleepModel.defaultMessage
+    /// The note Skydive leaves for itself. Starts empty so there is nothing to erase first.
+    var message = ""
     var log: [String] = []
     var hasAccess = Skydive.canSendKeys
     /// Off by default: pressing Continue for the owner spends credits past Skydive’s pause.
@@ -45,8 +45,6 @@ final class SleepModel {
         case .idle, .finished, .paused, .failed: false
         }
     }
-
-    var sendsMessage: Bool { !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     func refreshAccess() {
         let current = Skydive.canSendKeys
@@ -79,10 +77,8 @@ final class SleepModel {
     private func run() async {
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            if !text.isEmpty && !Skydive.canSendKeys {
-                throw TandemError(
-                    "Tandem needs Accessibility access to send the message. Grant it, or clear the message to only reopen Skydive."
-                )
+            guard Skydive.canSendKeys else {
+                throw TandemError("Tandem needs Accessibility access to wake Skydive with a message.")
             }
             // Prove the window can be seen before Skydive is quit.
             let trigger = trigger
@@ -108,10 +104,6 @@ final class SleepModel {
             note(fact.prefix(1).uppercased() + fact.dropFirst())
             let reopened = try await Skydive.open(bundle)
             note("Skydive reopened")
-            guard !text.isEmpty else {
-                stage = .finished("Skydive reopened. No message was set.")
-                return
-            }
             let delivery: Skydive.Delivery
             do {
                 delivery = try await Skydive.deliver(
@@ -122,6 +114,8 @@ final class SleepModel {
                 throw error
             }
             note("Sent with \(delivery.rawValue)")
+            // The note has been used. The next sleep starts with an empty box.
+            message = ""
             // Skydive can pause for its usage limit right after a relaunch and hold the message.
             let pid = reopened.processIdentifier
             var paused = false

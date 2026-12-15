@@ -62,9 +62,10 @@ enum Trigger: Hashable, Identifiable {
         }
     }
 
-    /// The text sent to Skydive: the owner’s message, then the reason for waking.
+    /// The text sent to Skydive: the note, then the reason for waking. With no
+    /// note the reason is sent alone, so Skydive still learns why it is back.
     func wakeText(_ message: String, outcome: Outcome) -> String {
-        "\(message) [Tandem: \(fact(outcome)).]"
+        message.isEmpty ? "Tandem woke you up: \(fact(outcome))." : "\(message) [Tandem: \(fact(outcome)).]"
     }
 
     static func limitLabel(_ minutes: Int) -> String {

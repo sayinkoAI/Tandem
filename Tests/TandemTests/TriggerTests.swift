@@ -51,6 +51,7 @@ import Testing
             timer.wakeText("Check the build.", outcome: .met)
                 == "Check the build. [Tandem: the 1-minute timer finished.]")
         #expect(timer.wakeText("Check the build.", outcome: .wokenEarly).contains("woken early"))
+        #expect(timer.wakeText("", outcome: .met) == "Tandem woke you up: the 1-minute timer finished.")
 
         let window = Trigger.window(WindowRef(id: 7, app: "Rex", title: "tandem"))
         #expect(window.summary == "Sleep until Rex goes still")

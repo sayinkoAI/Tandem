@@ -58,6 +58,7 @@ final class SleepModel {
                 )
             }
             let app = try Skydive.running()
+            if Skydive.canSendKeys { record("Before sleep. " + Skydive.snapshot(pid: app.processIdentifier)) }
             stage = .quitting
             note("Asked Skydive to quit")
             let bundle = try await Skydive.quit(app)
@@ -85,6 +86,9 @@ final class SleepModel {
                 throw error
             }
             note("Sent with \(delivery.rawValue)")
+            // Skydive can pause for a usage limit right after a relaunch. Record what it shows.
+            try? await Task.sleep(for: .seconds(2))
+            record("After wake. " + Skydive.snapshot(pid: reopened.processIdentifier))
             stage = .finished("Message sent. Check Skydive for the reply.")
         } catch {
             note("Stopped: \(error.localizedDescription)")

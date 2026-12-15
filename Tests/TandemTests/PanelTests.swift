@@ -23,6 +23,7 @@ import Testing
                 ["Sent with the field’s Return action"]
             ),
             ("paused", .paused, ["Sent with a Return key sent to Skydive", "Skydive paused for its usage limit"]),
+            ("settings", .idle, []),
             ("failed", .failed("Skydive isn’t open. Open it, then try again."), []),
         ]
         for (name, stage, log) in stages {
@@ -32,6 +33,12 @@ import Testing
             model.windows = [
                 WindowRef(id: 1, app: "Rex", title: "tandem"), WindowRef(id: 2, app: "Chrome", title: "YouTube"),
             ]
+            model.hasKey = name != "settings"
+            model.showsSettings = name == "settings"
+            if name == "idle" {
+                model.trigger = .window(model.windows[0])
+                model.criterion = "the test summary has printed"
+            }
             if name == "watching" {
                 model.trigger = .window(model.windows[0])
                 model.stillFor = 8

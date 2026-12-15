@@ -39,6 +39,23 @@ This works for things that are visibly busy and then stop: a video that ends, a 
 
 A wrong wake is cheap. Skydive can look, see that the job is not finished, and put itself back to sleep.
 
+### Second opinion (optional)
+
+Stillness can't tell "finished" from "stuck" or "quiet for a moment". With a key saved in settings, a **Finished when** box appears under the window list, where the agent says what the window shows when the job is done, for example "the test summary has printed".
+
+When the window then goes still, Tandem asks [Jev](https://docs.aimlapi.com/api-references/decision-models/typesafe/jev), TypeSafe's decision model, one yes-or-no question and gets back a probability:
+
+| Answer | What Tandem does |
+| --- | --- |
+| 70% or more | Wakes Skydive and says it looks finished |
+| 30% or less | Keeps waiting until the window changes and goes still again |
+| In between | Wakes Skydive and says it is unclear |
+| The request fails | Wakes Skydive and says it could not check |
+
+Each request carries two pictures of the window (when the wait began and now), the app name, the window title, the agent's note and how long it has been watching. Nothing is sent unless **Finished when** is filled in, and nothing is sent while the window is still changing.
+
+Open settings with the gear button to choose OpenRouter or AI/ML API, paste a key and test it. The key is stored in the login keychain. The test asks a text-only question and sends no picture.
+
 ## How an agent uses it
 
 These are the steps to give a computer-use agent.
@@ -95,7 +112,7 @@ Each step of a sleep is shown in the panel and appended to `~/Library/Logs/Tande
 
 ## Status
 
-This is an experiment. Quitting, reopening, sending the note, the usage pause, timers and a video window going still have all run against the real Skydive app on one Mac. Watching a coding agent's terminal has worked once, on a short task. The stillness lengths are first guesses.
+This is an experiment. Quitting, reopening, sending the note, the usage pause, timers and a video window going still have all run against the real Skydive app on one Mac. Watching a coding agent's terminal has worked once, on a short task. The stillness lengths are first guesses. The second opinion has not yet been run against the real service: its request format follows the providers' documentation, which marks picture input as experimental.
 
 ## A note on how this was built
 

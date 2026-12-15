@@ -21,6 +21,7 @@ final class TandemMain: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(toggle)
         self.item = item
+        model.loadKeyState()
         panel = FloatingPanel(model: model)
         toggle()
     }

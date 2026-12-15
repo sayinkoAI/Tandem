@@ -32,12 +32,17 @@ struct Stillness {
     /// The longest the window sat unchanged before changing again. Logged after
     /// each watch to show whether the chosen stillness length was long enough.
     private(set) var longestGap: TimeInterval = 0
+    private var held = false
+
+    /// Ignore the current stillness. Nothing counts until the window changes again.
+    mutating func hold() { held = true }
 
     /// Record a frame and return how long the window has been still.
     mutating func add(_ frame: [UInt8], at now: Date) -> TimeInterval {
         if let since, references.contains(where: { Self.same($0, frame) }) {
-            return now.timeIntervalSince(since)
+            return held ? 0 : now.timeIntervalSince(since)
         }
+        held = false
         if let since { longestGap = max(longestGap, now.timeIntervalSince(since)) }
         // A new picture restarts the clock. Keep the previous one so that an
         // alternating pair settles, but a third picture drops both.
@@ -61,7 +66,8 @@ struct Stillness {
 @MainActor
 final class WindowWatcher {
     enum Sample {
-        case frame([UInt8])
+        /// Grey pixels for comparing, and the picture itself in case a second opinion is asked for.
+        case frame([UInt8], CGImage)
         case gone
         case unavailable
     }
@@ -147,7 +153,7 @@ final class WindowWatcher {
             guard let pixels = Self.grey(image, width: configuration.width, height: configuration.height) else {
                 return .unavailable
             }
-            return .frame(pixels)
+            return .frame(pixels, image)
         } catch {
             let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
             guard let content else { return .unavailable }

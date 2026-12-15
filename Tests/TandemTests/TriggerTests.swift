@@ -47,6 +47,64 @@ import Testing
         #expect(WindowWatcher.arrange(windows, frontToBack: []).map(\.id) == [1, 3, 4])
     }
 
+    @Test func aHeldWindowCountsAsStillOnlyAfterItChangesAgain() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let quiet = [UInt8](repeating: 0, count: 400)
+        var other = quiet
+        for index in 0..<40 { other[index] = 255 }
+        var stillness = Stillness()
+        _ = stillness.add(quiet, at: start)
+        #expect(stillness.add(quiet, at: start.addingTimeInterval(20)) == 20)
+        // The second opinion said "not finished": the same picture no longer counts.
+        stillness.hold()
+        #expect(stillness.add(quiet, at: start.addingTimeInterval(60)) == 0)
+        #expect(stillness.add(other, at: start.addingTimeInterval(62)) == 0)
+        #expect(stillness.add(other, at: start.addingTimeInterval(82)) == 20)
+    }
+
+    @Test func theSecondOpinionRequestCarriesBothPicturesTheContextAndOneYesOrNoQuestion() throws {
+        let judge = Judge(provider: .aimlapi, key: "test-key")
+        let context = Judge.Context(
+            app: "Rex", title: "tandem", note: "Check the tests.", watchedSeconds: 95, stillSeconds: 20,
+            before: Data([9]), now: Data([1, 2, 3]))
+        let request = try judge.request(question: Judge.question(for: "the tests passed"), context: context)
+        #expect(request.url?.absoluteString == "https://api.aimlapi.com/v1/decisions")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
+        let sent = try #require(request.httpBody)
+        let body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        #expect(body["model"] as? String == "typesafe/jev-1.14")
+        let question = try #require((body["questions"] as? [String: [String: String]])?["finished"])
+        #expect(question["type"] == "noul")
+        #expect(question["instructions"] == "Does `now` show that this is true: the tests passed")
+        let pictures = try #require(body["assets"] as? [String: [String: String]])
+        #expect(pictures["now"]?["data_base64"] == "AQID" && pictures["now"]?["format"] == "jpg")
+        #expect(pictures["before"]?["data_base64"] == "CQ==")
+        let state = try #require(body["state"] as? [String: Any])
+        #expect(state["app"] as? String == "Rex" && state["window_title"] as? String == "tandem")
+        #expect(state["agent_note"] as? String == "Check the tests.")
+        #expect(state["seconds_watched"] as? Int == 95 && state["seconds_unchanged"] as? Int == 20)
+        // A key check sends no picture at all.
+        let check = try judge.request(question: "Is 2 greater than 1?", context: nil)
+        let checkSent = try #require(check.httpBody)
+        let checkBody = try #require(try JSONSerialization.jsonObject(with: checkSent) as? [String: Any])
+        #expect(checkBody["assets"] == nil)
+    }
+
+    @Test func theSecondOpinionAnswerBecomesAVerdict() throws {
+        let yes = Data(#"{"model":"jev-1.14.0","answers":{"finished":{"type":"noul","noul":0.96}}}"#.utf8)
+        #expect(try Judge.probability(from: yes) == 0.96)
+        #expect(Judge.Verdict(probability: 0.96) == .finished(0.96))
+        #expect(Judge.Verdict(probability: 0.05) == .notFinished(0.05))
+        #expect(Judge.Verdict(probability: 0.5) == .unsure(0.5))
+        let refusal = Data(#"{"answers":{"finished":{"type":"refusal"}}}"#.utf8)
+        #expect(throws: TandemError.self) { try Judge.probability(from: refusal) }
+        #expect(throws: TandemError.self) { try Judge.probability(from: Data("{}".utf8)) }
+        let timer = Trigger.timer(minutes: 1)
+        #expect(
+            timer.wakeText("Go.", outcome: .met, extra: "It looks finished.")
+                == "Go. [Tandem: the 1-minute timer finished. It looks finished.]")
+    }
+
     @Test func aFewStrayPixelsDoNotCountAsANewPicture() {
         var noisy = [UInt8](repeating: 0, count: 400)
         for index in 0..<Stillness.tolerance { noisy[index] = 255 }

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -26,6 +27,26 @@ final class SleepModel {
     var limit = 30
     /// Seconds a watched window must stay unchanged before it counts as done.
     var stillSeconds = Trigger.stillChoices[0]
+
+    /// What "finished" looks like, in the agent’s words. Empty means no second opinion.
+    var criterion = ""
+    var showsSettings = false
+    var provider =
+        Judge.Provider(rawValue: UserDefaults.standard.string(forKey: "judgeProvider") ?? "") ?? .openRouter
+    {
+        didSet {
+            UserDefaults.standard.set(provider.rawValue, forKey: "judgeProvider")
+            loadKeyState()
+        }
+    }
+    var hasKey = false
+    /// The key being typed in settings, before it is saved. Held here because
+    /// Apple’s Command Line Tools can’t build SwiftUI’s own view state.
+    var keyDraft = ""
+    /// The result of saving or testing a key, shown in settings.
+    var keyStatus = ""
+    /// What the second opinion said, added to the wake note.
+    private var verdict: String?
     var windows: [WindowRef] = []
     var hasScreenAccess = WindowWatcher.hasAccess
     /// Seconds the watched window has been still, while asleep.
@@ -64,6 +85,41 @@ final class SleepModel {
         if case .window(let chosen) = trigger {
             // Follow a retitled window, and fall back to a timer when it closes.
             trigger = found.first { $0 == chosen }.map(Trigger.window) ?? .timer(minutes: 1)
+        }
+    }
+
+    func loadKeyState() {
+        hasKey = KeyStore.load(provider) != nil
+        keyStatus = ""
+    }
+
+    func saveKey(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try KeyStore.save(trimmed, for: provider)
+            hasKey = true
+            keyStatus = "Saved in your login keychain."
+        } catch {
+            keyStatus = error.localizedDescription
+        }
+    }
+
+    func removeKey() {
+        KeyStore.remove(provider)
+        hasKey = false
+        keyStatus = "Key removed."
+    }
+
+    /// Ask one text-only question to prove the saved key works. Sends no picture.
+    func testKey() async {
+        guard let key = KeyStore.load(provider) else { return }
+        keyStatus = "Checking…"
+        do {
+            _ = try await Judge(provider: provider, key: key).ask("Is 2 greater than 1?", context: nil)
+            keyStatus = "The key works."
+        } catch {
+            keyStatus = error.localizedDescription
         }
     }
 
@@ -108,15 +164,16 @@ final class SleepModel {
             let delivery: Skydive.Delivery
             do {
                 delivery = try await Skydive.deliver(
-                    trigger.wakeText(text, outcome: outcome), to: reopened
+                    trigger.wakeText(text, outcome: outcome, extra: verdict), to: reopened
                 ) { note($0) }
             } catch {
                 record(Skydive.snapshot(pid: reopened.processIdentifier))
                 throw error
             }
             note("Sent with \(delivery.rawValue)")
-            // The note has been used. The next sleep starts with an empty box.
+            // The note has been used. The next sleep starts with empty boxes.
             message = ""
+            criterion = ""
             // Skydive can pause for its usage limit right after a relaunch and hold the message.
             let pid = reopened.processIdentifier
             var paused = false
@@ -165,6 +222,12 @@ final class SleepModel {
                 options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Watching a window for Tandem")
             defer { ProcessInfo.processInfo.endActivity(awake) }
             let needed = Double(stillSeconds)
+            let criterion = criterion.trimmingCharacters(in: .whitespacesAndNewlines)
+            let judge = criterion.isEmpty ? nil : KeyStore.load(provider).map { Judge(provider: provider, key: $0) }
+            verdict = nil
+            // Kept from the first sample, so the service can compare then with now.
+            var before: Data?
+            var sawFirst = false
             var stillness = Stillness()
             // Evidence for tuning: a gap close to the chosen length means it was nearly too short.
             defer {
@@ -180,9 +243,37 @@ final class SleepModel {
                     switch await watcher.sample() {
                     case .gone: return .sourceGone
                     case .unavailable: break
-                    case .frame(let pixels):
+                    case .frame(let pixels, let image):
                         stillFor = stillness.add(pixels, at: Date())
-                        if stillFor >= needed { return .met }
+                        if judge != nil && !sawFirst {
+                            before = Judge.jpeg(of: image)
+                            sawFirst = true
+                        }
+                        guard stillFor >= needed else { break }
+                        guard let judge else { return .met }
+                        // The window is still. Ask whether it looks finished before waking.
+                        let seen = Int(Date().timeIntervalSince(start))
+                        switch await opinion(
+                            of: image, before: before, window: window, watched: seen, criterion: criterion,
+                            from: judge)
+                        {
+                        case .notFinished(let probability):
+                            note(
+                                "Went still but doesn’t look finished (\(Self.percent(probability))). Waiting for it to change"
+                            )
+                            stillness.hold()
+                            stillFor = 0
+                        case .finished(let probability):
+                            verdict = "It looks finished: “\(criterion)” is \(Self.percent(probability)) likely."
+                            return .met
+                        case .unsure(let probability):
+                            verdict =
+                                "It is unclear whether it finished: “\(criterion)” is \(Self.percent(probability)) likely. Check."
+                            return .met
+                        case .none:
+                            verdict = "Tandem could not check whether it finished. Check."
+                            return .met
+                        }
                     }
                 }
                 try await Task.sleep(for: .milliseconds(250))
@@ -190,6 +281,31 @@ final class SleepModel {
             return .timedOut
         }
     }
+
+    /// One picture of the window goes to the decision service. A failure wakes
+    /// Skydive to look for itself, so a broken key never strands it.
+    private func opinion(
+        of image: CGImage, before: Data?, window: WindowRef, watched: Int, criterion: String, from judge: Judge
+    ) async -> Judge.Verdict? {
+        guard let jpeg = Judge.jpeg(of: image) else {
+            note("The window’s shape doesn’t fit the decision service, so it wasn’t asked")
+            return nil
+        }
+        let context = Judge.Context(
+            app: window.app, title: window.title,
+            note: message.trimmingCharacters(in: .whitespacesAndNewlines), watchedSeconds: watched,
+            stillSeconds: stillSeconds, before: before, now: jpeg)
+        do {
+            let probability = try await judge.ask(Judge.question(for: criterion), context: context)
+            record("Second opinion on “\(criterion)”: \(probability)")
+            return Judge.Verdict(probability: probability)
+        } catch {
+            note("Second opinion failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private static func percent(_ probability: Double) -> String { "\(Int((probability * 100).rounded()))%" }
 
     /// Press Continue on Skydive’s usage pause, at the owner’s request.
     func pressContinue() {

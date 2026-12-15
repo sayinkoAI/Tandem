@@ -77,7 +77,13 @@ final class SleepModel {
                 stage = .finished("Skydive reopened. No message was set.")
                 return
             }
-            let delivery = try await Skydive.deliver(text, to: reopened) { note($0) }
+            let delivery: Skydive.Delivery
+            do {
+                delivery = try await Skydive.deliver(text, to: reopened) { note($0) }
+            } catch {
+                record(Skydive.snapshot(pid: reopened.processIdentifier))
+                throw error
+            }
             note("Sent with \(delivery.rawValue)")
             stage = .finished("Message sent. Check Skydive for the reply.")
         } catch {
@@ -86,8 +92,25 @@ final class SleepModel {
         }
     }
 
+    /// Report whether the composer is reachable right now. Changes nothing in Skydive.
+    func check() {
+        guard !busy else { return }
+        log = []
+        do {
+            note(try Skydive.check())
+        } catch {
+            note(error.localizedDescription)
+        }
+        if let app = try? Skydive.running() { record(Skydive.snapshot(pid: app.processIdentifier)) }
+    }
+
     private func note(_ text: String) {
         log.append(text)
+        record(text)
+    }
+
+    /// Append to the log file only.
+    private func record(_ text: String) {
         let line = "\(Date().formatted(.iso8601)) \(text)\n"
         let file = Self.logFile
         if let handle = try? FileHandle(forWritingTo: file) {

@@ -47,6 +47,11 @@ struct SleepPanel: View {
 
             action
 
+            if !model.busy {
+                Button("Check Skydive’s composer") { model.check() }
+                    .buttonStyle(.link).font(.caption)
+            }
+
             if !model.log.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(model.log.enumerated()), id: \.offset) { _, line in

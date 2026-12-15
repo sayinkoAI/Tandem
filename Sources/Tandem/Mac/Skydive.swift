@@ -141,8 +141,8 @@ enum Skydive {
         return delivery
     }
 
-    /// The one enabled, empty text field showing Skydive’s placeholder. A dialog,
-    /// a sheet or a second candidate is an error, not a guess.
+    /// The one enabled, empty text field showing Skydive’s placeholder. A sheet,
+    /// a modal window or a second candidate is an error, not a guess.
     nonisolated static func findComposer<Node>(in roots: [Node], attribute: (Node, String) -> Any?) throws
         -> Node?
     {
@@ -153,7 +153,8 @@ enum Skydive {
             budget -= 1
             let role = attribute(node, kAXRoleAttribute) as? String
             let subrole = attribute(node, kAXSubroleAttribute) as? String
-            if role == kAXSheetRole || subrole == kAXDialogSubrole || subrole == kAXSystemDialogSubrole
+            // Floating panels report a dialog subrole, so only a sheet or a modal window counts.
+            if role == kAXSheetRole
                 || (role == kAXWindowRole && attribute(node, kAXModalAttribute) as? Bool == true)
             {
                 throw TandemError("Skydive is showing a dialog, so no message was sent.")
@@ -181,6 +182,9 @@ enum Skydive {
 
     private static func windows(pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
+        // Web-based apps only build their Accessibility tree once a client asks for it.
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         var windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
         // A floating panel can hold focus without being listed as a window.
         if let focused = element(attribute(app, kAXFocusedWindowAttribute)),
@@ -210,6 +214,42 @@ enum Skydive {
         }
         let list = fields.isEmpty ? "no text fields" : fields.prefix(6).joined(separator: "; ")
         return "Skydive exposed \(roots.count) window(s) and \(list)."
+    }
+
+    /// Look for the composer in the running Skydive without focusing or typing.
+    static func check() throws -> String {
+        guard AXIsProcessTrusted() else { throw TandemError("Tandem needs Accessibility access to check.") }
+        let pid = try running().processIdentifier
+        guard let field = try composer(pid: pid) else {
+            throw TandemError("No empty “\(placeholder)” field found. \(describe(pid: pid))")
+        }
+        return "Composer found. Its Return action is \(offersConfirm(field) ? "offered" : "not offered")."
+    }
+
+    /// The structure Skydive exposes: roles, identifiers, placeholders and counts.
+    /// Never text values. Window and control labels are cut to 40 characters.
+    static func snapshot(pid: pid_t) -> String {
+        var lines: [String] = []
+        func walk(_ node: AXUIElement, _ depth: Int) {
+            guard lines.count < 500, depth < 30 else { return }
+            var parts: [String] = []
+            for name in [
+                kAXRoleAttribute, kAXSubroleAttribute, kAXIdentifierAttribute, kAXPlaceholderValueAttribute,
+                kAXTitleAttribute, kAXDescriptionAttribute, kAXModalAttribute, kAXNumberOfCharactersAttribute,
+                kAXEnabledAttribute, kAXFocusedAttribute,
+            ] {
+                guard let value = attribute(node, name) else { continue }
+                let text = String(describing: value).prefix(40)
+                if !text.isEmpty { parts.append("\(name.dropFirst(2))=\(text)") }
+            }
+            if offersConfirm(node) { parts.append("Confirm") }
+            lines.append(String(repeating: "  ", count: depth) + parts.joined(separator: " "))
+            for child in attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? [] { walk(child, depth + 1) }
+        }
+        let roots = windows(pid: pid)
+        for root in roots { walk(root, 0) }
+        return "Skydive snapshot, \(roots.count) window(s), \(lines.count) element(s):\n"
+            + lines.joined(separator: "\n")
     }
 
     private static func isFocused(_ field: AXUIElement, pid: pid_t) -> Bool {

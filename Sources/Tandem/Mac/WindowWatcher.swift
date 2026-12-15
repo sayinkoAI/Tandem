@@ -78,7 +78,7 @@ final class WindowWatcher {
         }
     }
 
-    /// Ordinary windows on screen, leaving out Tandem and Skydive themselves.
+    /// Windows of ordinary apps on screen, leaving out Tandem and Skydive themselves.
     static func windows() async -> [WindowRef] {
         guard hasAccess,
             let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
@@ -87,7 +87,9 @@ final class WindowWatcher {
         let found: [WindowRef] = content.windows.compactMap { window in
             guard window.windowLayer == 0, window.frame.width >= 200, window.frame.height >= 120,
                 let app = window.owningApplication, !skipped.contains(app.bundleIdentifier),
-                !app.applicationName.isEmpty
+                !app.applicationName.isEmpty,
+                // Only ordinary apps. This leaves out system prompts and background helpers.
+                NSRunningApplication(processIdentifier: app.processID)?.activationPolicy == .regular
             else { return nil }
             return WindowRef(
                 id: window.windowID, app: app.applicationName, title: window.title ?? "", pid: app.processID)

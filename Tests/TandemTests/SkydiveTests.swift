@@ -49,6 +49,28 @@ final class Node {
         #expect(try find([launcher, backdrop]) === field)
     }
 
+    @Test func resolvesTheLiveEditorAfterContinue() throws {
+        let replacement = Node.composer(placeholder: "Talk or type")
+        #expect(try find([replacement]) == nil)
+        replacement.values[kAXDescriptionAttribute] = "Instructions"
+        #expect(try find([replacement]) === replacement)
+        #expect(throws: TandemError.self) { try find([Node.composer(), replacement]) }
+        replacement.values[kAXNumberOfCharactersAttribute] = 74
+        #expect(try find([replacement]) == nil)
+        let pasted = try Skydive.findComposer(in: [replacement], characters: 74) { $0.values[$1] }
+        #expect(pasted === replacement)
+        replacement.values[kAXSubroleAttribute] = kAXSecureTextFieldSubrole
+        #expect(try Skydive.findComposer(in: [replacement], characters: 74) { $0.values[$1] } == nil)
+    }
+
+    @Test func restoredDraftOrMissingEditorResetsConfirmation() {
+        var confirmation = Skydive.ClearConfirmation()
+        let samples = [true, true, true, true, false, true, true, true, true, true]
+        let outcomes = samples.map { confirmation.observe(sameEditorEmpty: $0) }
+        #expect(outcomes.dropLast().allSatisfy { !$0 })
+        #expect(outcomes.last == true)
+    }
+
     @Test func findsTheContinueButtonOnlyBesideTheUsageLabel() {
         func pause(_ roots: [Node]) -> Node? { Skydive.findUsagePause(in: roots) { $0.values[$1] } }
         let button = Node(kAXButtonRole, [kAXDescriptionAttribute: "Continue", kAXEnabledAttribute: true])

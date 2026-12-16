@@ -177,6 +177,21 @@ struct SleepPanel: View {
         }
     }
 
+    /// Tandem's own icon, to drag into a permission list in System Settings.
+    private var dragInRow: some View {
+        HStack(spacing: 12) {
+            AppDragSource().frame(width: 52, height: 52)
+                .accessibilityLabel("Tandem app icon. Drag it into the list.")
+            Text("If Tandem is not in the list, drag this icon into it.")
+                .font(.caption).foregroundStyle(.white.opacity(0.74))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .background(Color.black.opacity(0.35), in: CutPanel(cut: 7))
+        .overlay(CutPanel(cut: 7).strokeBorder(Color.white.opacity(0.18)).allowsHitTesting(false))
+    }
+
     @ViewBuilder private var setup: some View {
         card {
             setupStepHeader(
@@ -185,12 +200,7 @@ struct SleepPanel: View {
                 .font(.callout).foregroundStyle(.white.opacity(0.82))
                 .fixedSize(horizontal: false, vertical: true)
             Button("Open Accessibility Settings") { Skydive.promptForAccess() }.commandType()
-            Text("If Tandem is not in the list, drag it in from Finder.")
-                .font(.caption).foregroundStyle(.white.opacity(0.74))
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Show Tandem in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-            }.commandType()
+            dragInRow
         }
 
         card {
@@ -201,6 +211,7 @@ struct SleepPanel: View {
                 .font(.callout).foregroundStyle(.white.opacity(0.82))
                 .fixedSize(horizontal: false, vertical: true)
             Button("Allow Screen Recording") { WindowWatcher.requestAccess() }.commandType()
+            dragInRow
             Text("macOS may ask you to quit and reopen Tandem.")
                 .font(.caption).foregroundStyle(.white.opacity(0.74))
                 .fixedSize(horizontal: false, vertical: true)
@@ -451,14 +462,21 @@ struct SleepPanel: View {
         }
         card {
             settingTitle("Speech voice", icon: "waveform")
+            HStack(spacing: 8) {
+                Picker(
+                    "Voice",
+                    selection: Binding(
+                        get: { model.voice?.identifier ?? "" }, set: { model.voiceID = $0 })
+                ) {
+                    ForEach(SleepModel.voices, id: \.identifier) { voice in
+                        Text(SleepModel.label(for: voice)).tag(voice.identifier)
+                    }
+                }
+                .labelsHidden().pickerStyle(.menu)
+                Button("Preview") { model.previewVoice() }.commandType()
+            }
             Text(
-                SleepModel.bestVoice.map { "Tandem speaks with \($0.name), the best voice installed." }
-                    ?? "Tandem is using the basic system voice."
-            )
-            .font(.callout).foregroundStyle(.white.opacity(0.82))
-            .fixedSize(horizontal: false, vertical: true)
-            Text(
-                "For a more natural voice, download a Premium one in System Settings, under Accessibility, Spoken Content, System Voice, Manage Voices."
+                "Premium voices sound the most natural. Download one in System Settings, under Accessibility, Read & Speak, System voice, Manage Voices, and it appears here. Siri voices won’t work: macOS keeps them to itself."
             )
             .font(.caption).foregroundStyle(.white.opacity(0.74))
             .fixedSize(horizontal: false, vertical: true)
@@ -767,7 +785,9 @@ struct SleepPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label(text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.signal)
                     .fixedSize(horizontal: false, vertical: true)
-                if model.canRetryWake {
+                if model.needsDraftReview {
+                    Button("Dismiss after checking Skydive") { model.forgetWake() }.commandType()
+                } else if model.canRetryWake {
                     // Skydive is closed. Starting a new sleep can’t work until it is back.
                     Button("Retry wake") { model.retryWake() }.commandType()
                     Button("Forget this wake") { model.forgetWake() }.commandType()
@@ -923,6 +943,37 @@ struct SleepPanel: View {
             .frame(maxWidth: .infinity, minHeight: 56)
             .background(Color.black.opacity(0.37), in: CutPanel(cut: 10))
     }
+}
+
+/// Tandem's app icon. Dragging it out carries the app itself, the same as dragging it from Finder.
+struct AppDragSource: NSViewRepresentable {
+    final class Source: NSImageView, NSDraggingSource {
+        private let app = Bundle.main.bundleURL
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        // Without this the first press is swallowed and the drag never starts.
+        override func mouseDown(with event: NSEvent) {}
+
+        override func mouseDragged(with event: NSEvent) {
+            let item = NSDraggingItem(pasteboardWriter: app as NSURL)
+            item.setDraggingFrame(bounds, contents: image)
+            beginDraggingSession(with: [item], event: event, source: self)
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext)
+            -> NSDragOperation
+        { [.copy, .link, .generic] }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    }
+
+    func makeNSView(context: Context) -> Source {
+        let view = Source()
+        view.image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        view.imageScaling = .scaleProportionallyUpOrDown
+        return view
+    }
+    func updateNSView(_ view: Source, context: Context) {}
 }
 
 /// Dragging this view moves the window it is in.

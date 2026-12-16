@@ -10,6 +10,17 @@ final class TandemMain: NSObject, NSApplicationDelegate {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        if CommandLine.arguments.contains("--probe-skydive") {
+            Task { @MainActor in
+                let report = await Skydive.probeFocus()
+                let file = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Logs/Tandem-probe.log")
+                try? (report + "\n").write(to: file, atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            app.run()
+            return
+        }
         let delegate = TandemMain()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
@@ -24,6 +35,13 @@ final class TandemMain: NSObject, NSApplicationDelegate {
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         self.item = item
         NSApp.mainMenu = Self.menu()
+        do { try model.restoreWake(in: WakeStore.standardDirectory) }
+        catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
         model.loadKeyState()
         panel = FloatingPanel(model: model)
         if !Self.launchedAtLogin { toggle() }
@@ -128,7 +146,7 @@ final class TandemMain: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Show Tandem", action: #selector(show), keyEquivalent: "").target = self
         menu.addItem(.separator())
         let quit = menu.addItem(
-            withTitle: model.blocksQuit ? "Quit Tandem (wake Skydive first)" : "Quit Tandem",
+            withTitle: model.blocksQuit ? "Quit Tandem (Skydive is closed, wake it first)" : "Quit Tandem",
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.isEnabled = !model.blocksQuit
         // Attach the menu only for this click, so a plain click still toggles the panel.

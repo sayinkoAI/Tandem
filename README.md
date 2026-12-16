@@ -8,7 +8,7 @@ It is built for Skydive, the voice-driven computer-use agent in the ChatGPT Mac 
 
 When you open Tandem for the first time, it shows a short setup checklist:
 
-1. **Accessibility (required):** open Accessibility settings and enable Tandem so it can paste the wake note into Skydive. If Tandem is not in the list, press **Show Tandem in Finder** and drag it in.
+1. **Accessibility (required):** open Accessibility settings and enable Tandem so it can paste the wake note into Skydive. If Tandem is not in the list, drag the Tandem icon from the setup screen into it.
 2. **Screen Recording (optional):** allow it if you want Tandem to watch a window for changes. macOS may ask you to quit and reopen Tandem.
 3. **Custom instructions for Skydive:** press **Copy instructions** and paste them into ChatGPT under **Settings → Skydive → Custom instructions**.
 4. **Finish setup:** enabled once Accessibility is granted. Optional settings (AI finish check, notifications and open at login) live in **Settings**, where **Setup guide** also reopens this checklist.
@@ -26,11 +26,25 @@ Quick actions are unavailable during a scheduled wait or while a failed wake nee
 1. The agent picks what to wait for and writes a note to itself.
 2. The agent presses **Pause Skydive**. Tandem asks Skydive to quit, using a normal Quit and never a force quit.
 3. Tandem waits for the trigger.
-4. Tandem reopens Skydive, pastes the note into the "Control computer" box and presses Return.
+4. Tandem waits for an unlocked desktop, reopens Skydive and checks for a usage pause. Once the empty editor has keyboard focus, Tandem pastes the note and submits it once.
+
+Tandem checks that the same editor stays empty for a second after submission. If delivery is uncertain, check the draft in Skydive before pressing Return. If the editor never gets focus, Tandem keeps the note for **Retry wake**.
 
 If Skydive takes longer than 15 seconds to quit, Tandem keeps the wake note. Once Skydive closes, press **Retry wake** to reopen it immediately.
 
 The note is the only thing sure to survive. Skydive may wake with no memory of the earlier conversation, so the note has to say what it was doing and what to do next. Tandem adds the reason for waking to the end of the note, for example `[Tandem: the window in Rex stopped changing.]`.
+
+## Recovering a wake
+
+Tandem tries to open Skydive up to three times, waiting one second and then two seconds between attempts. If another app takes focus, Tandem tries to return to the composer. After pasting, it checks the editor identity and character count before submitting once. An empty editor is evidence of submission. Check Skydive to confirm task completion.
+
+When you reopen Tandem after an interruption, recovery depends on the stage of the wake.
+
+- A timer keeps its original deadline. An overdue timer wakes Skydive once the desktop is unlocked.
+- A local window watch resumes with its original deadline if Tandem can verify the same window, app and process. The stillness counter starts over. If verification fails or the watch used an external finish check, choose **Retry wake** to wake Skydive now. Tandem never restarts external screenshot uploads automatically.
+- If paste may have started, check the Skydive draft and conversation before dismissing the wake. Tandem keeps the note for review and won’t automatically submit it again.
+
+The current wake is stored in plain text in an owner-only file at `~/Library/Application Support/Tandem/pending-wake.json`. It includes the note, wake reason, Skydive path and any information needed to resume a timer or identify a watched window. It contains no screenshots or API keys. Tandem removes it after confirmed submission, dismissal or **Forget this wake**. Tandem must be running to wake Skydive. Use **Open at login** if you want recovery at login.
 
 ## What it can wait for
 

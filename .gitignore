@@ -4,3 +4,11 @@ build/
 .DS_Store
 *.xcuserstate
 xcuserdata/
+
+# Never commit keys or certificates.
+*.p12
+*.pem
+*.key
+*.cer
+.env
+.env.*

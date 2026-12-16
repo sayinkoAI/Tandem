@@ -88,4 +88,20 @@ final class Node {
         let modal = Node(kAXWindowRole, [kAXModalAttribute: true], children: [Node.composer()])
         #expect(throws: TandemError.self) { try find([modal]) }
     }
+
+    @Test func selectRunningDistinguishesNoneOneAndMultipleCopies() throws {
+        #expect(try Skydive.selectRunning(["one"]) == "one")
+        do {
+            _ = try Skydive.selectRunning([String]())
+            Issue.record("Expected closed error")
+        } catch let error as TandemError {
+            #expect(error.description.contains("isn’t open"))
+        }
+        do {
+            _ = try Skydive.selectRunning(["first", "second"])
+            Issue.record("Expected duplicate-copy error")
+        } catch let error as TandemError {
+            #expect(error.description.contains("More than one copy"))
+        }
+    }
 }

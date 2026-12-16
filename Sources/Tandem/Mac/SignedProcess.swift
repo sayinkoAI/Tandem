@@ -2,7 +2,6 @@ import Foundation
 import Security
 
 enum SignedProcess: String {
-    case codex
     case chatGPT = "com.openai.codex"
     case skydive = "com.openai.sky.dive"
 

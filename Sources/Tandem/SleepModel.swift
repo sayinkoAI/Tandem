@@ -1,6 +1,29 @@
+import AVFoundation
+import AppKit
 import CoreGraphics
 import Foundation
+import LocalAuthentication
 import Observation
+import ServiceManagement
+
+/// Forwards AVSpeechSynthesizer completion back to the main actor.
+private final class SpeechDelegate: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    let onEnd: @MainActor @Sendable (ObjectIdentifier) -> Void
+
+    init(onEnd: @escaping @MainActor @Sendable (ObjectIdentifier) -> Void) {
+        self.onEnd = onEnd
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in onEnd(id) }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in onEnd(id) }
+    }
+}
 
 /// The sleep flow: quit Skydive, wait for the trigger, reopen it, send the message.
 @MainActor
@@ -24,8 +47,14 @@ final class SleepModel {
     static let logFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Tandem.log")
 
+    static let skydiveInstructions =
+        "When you expect to idle for more than 45 seconds, with nothing else to do while you wait, open Tandem from the menu bar (the parachute icon). Pause yourself there and set a wake with a note to yourself. This saves credits."
+
+    private let defaults: UserDefaults
     var stage: Stage = .idle
-    var trigger = Trigger.timer(minutes: 1)
+    var trigger = Trigger.timer(minutes: 1) {
+        didSet { if trigger != oldValue { criterion = "" } }
+    }
     /// Minutes before giving up on a trigger that might never happen.
     var limit = 30
     /// Seconds a watched window must stay unchanged before it counts as done.
@@ -33,23 +62,189 @@ final class SleepModel {
 
     /// What "finished" looks like, in the agent’s words. Empty means no finish check.
     var criterion = ""
+    enum Tool { case home, speech, close }
+    var tool: Tool = .home
+    var toolStatus = ""
+    var controllingSkydive = false
+    var authenticating = false
+    weak var panel: NSPanel?
+    private var unlockedAt: Date?
+    var pickingApps = false
+    private var authContext: LAContext?
+    var speechText = ""
+    var speaking = false
+    private let speaker = AVSpeechSynthesizer()
+    private var speechDelegate: SpeechDelegate?
+    private var activeUtteranceID: ObjectIdentifier?
+
+    /// First-run onboarding stays visible until the owner finishes it.
+    var setupDone: Bool {
+        didSet { defaults.set(setupDone, forKey: "setupDone") }
+    }
+    var showsSetup = false
+    var inSetup: Bool { !setupDone || showsSetup }
+    var copiedInstructions = false
+
+    func copyInstructions() {
+        let board = NSPasteboard.general
+        board.clearContents()
+        if board.setString(Self.skydiveInstructions, forType: .string) {
+            copiedInstructions = true
+        }
+    }
+
+    func openSetup() {
+        lockSettings()
+        copiedInstructions = false
+        showsSetup = true
+    }
+
+    func finishSetup() {
+        guard hasAccess else { return }
+        setupDone = true
+        showsSetup = false
+        copiedInstructions = false
+    }
+
+    var toolsAvailable: Bool {
+        !busy && !canRetryWake && !controllingSkydive && !authenticating && !showsSettings
+    }
+
+    func handlePanelResignKey() {
+        guard !pickingApps, !authenticating else { return }
+        // The keyboard changes hands as the Touch ID prompt closes. That is not the owner leaving.
+        if let unlockedAt, Date().timeIntervalSince(unlockedAt) < 1.5 { return }
+        lockSettings()
+    }
+
+    func lockSettings() {
+        authContext?.invalidate()
+        authContext = nil
+        authenticating = false
+        showsSettings = false
+        keyDraft = ""
+        keyStatus = ""
+    }
+
+    func unlockSettings() async {
+        guard toolsAvailable else { return }
+        let context = LAContext()
+        authContext = context
+        authenticating = true
+        toolStatus = ""
+        defer {
+            if authContext === context {
+                authContext = nil
+                authenticating = false
+            }
+        }
+        do {
+            let granted = try await context.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                // macOS puts "Tandem is trying to" in front of this.
+                localizedReason: "unlock settings")
+            guard authContext === context, granted else { return }
+            // The Touch ID prompt takes the keyboard. Take it back, so that Settings
+            // locks as soon as the owner clicks another window.
+            unlockedAt = Date()
+            panel?.makeKey()
+            refreshLoginItem()
+            refreshNotifyStatus()
+            showsSettings = true
+        } catch {
+            if authContext === context { toolStatus = "Settings locked. " + error.localizedDescription }
+        }
+    }
+
+    private static let closedNote = "Skydive closed. No wake scheduled."
+
+    func controlSkydive(open: Bool) async {
+        guard toolsAvailable, open || tool == .close else { return }
+        controllingSkydive = true
+        toolStatus = open ? "Opening Skydive…" : "Closing Skydive…"
+        defer { controllingSkydive = false }
+        do {
+            if open {
+                try await Skydive.launch { note($0) }
+                skydiveOpen = true
+                // The status row says it is open. A second line saying so could go stale.
+                toolStatus = ""
+            } else {
+                _ = try await Skydive.quit(Skydive.running())
+                skydiveOpen = false
+                toolStatus = Self.closedNote
+            }
+            stage = .idle
+            tool = .home
+        } catch {
+            toolStatus = error.localizedDescription
+        }
+    }
+
+    func toggleSpeech() {
+        if speaking {
+            activeUtteranceID = nil
+            speaking = false
+            speaker.stopSpeaking(at: .immediate)
+            return
+        }
+        let text = speechText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, toolsAvailable else { return }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = Self.bestVoice
+        activeUtteranceID = ObjectIdentifier(utterance)
+        speaking = true
+        speaker.speak(utterance)
+    }
+
+    /// The most natural voice installed for the Mac's language. Nil leaves the system's
+    /// own choice, which is all there is until the owner downloads a better voice.
+    static var bestVoice: AVSpeechSynthesisVoice? {
+        let language = AVSpeechSynthesisVoice.currentLanguageCode()
+        let all = AVSpeechSynthesisVoice.speechVoices().filter { $0.quality != .default }
+        let exact = all.filter { $0.language == language }
+        let near = all.filter { $0.language.prefix(2) == language.prefix(2) }
+        return (exact.isEmpty ? near : exact).max { $0.quality.rawValue < $1.quality.rawValue }
+    }
+
     var showsSettings = false
+    var showsOptions = false
+    var choosingWindow = false
+    var windowMode: Bool { choosingWindow || trigger.needsLimit }
+    var skydiveOpen = Skydive.isRunning
+    var canSleep: Bool {
+        !inSetup && toolsAvailable && tool == .home && skydiveOpen && hasAccess && !choosingWindow
+            && (!trigger.needsLimit || (hasScreenAccess && !chosenMissing))
+    }
+
+    func selectTimer(_ timer: Trigger) {
+        choosingWindow = false
+        chosenMissing = false
+        trigger = timer
+    }
+
+    func selectWindow(_ window: WindowRef) {
+        choosingWindow = false
+        chosenMissing = false
+        trigger = .window(window)
+    }
+
     /// The address of the decision service, such as https://example.com/v1/decisions.
-    var endpoint = UserDefaults.standard.string(forKey: "judgeEndpoint") ?? "" {
+    var endpoint: String {
         didSet {
-            UserDefaults.standard.set(endpoint, forKey: "judgeEndpoint")
+            defaults.set(endpoint, forKey: "judgeEndpoint")
             // A key is saved for one service. A new address has no key until one is saved for it.
             loadKeyState()
         }
     }
     /// The model to ask. Editable because each service names its models its own way.
-    var modelName = UserDefaults.standard.string(forKey: "judgeModel") ?? Judge.defaultModel {
-        didSet { UserDefaults.standard.set(modelName, forKey: "judgeModel") }
+    var modelName: String {
+        didSet { defaults.set(modelName, forKey: "judgeModel") }
     }
     var hasKey = false
     /// The finish check can be switched off without losing the saved key.
-    var checkEnabled = UserDefaults.standard.object(forKey: "judgeEnabled") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(checkEnabled, forKey: "judgeEnabled") }
+    var checkEnabled: Bool {
+        didSet { defaults.set(checkEnabled, forKey: "judgeEnabled") }
     }
     /// On, with a key and an address: the "Finished when" box is offered.
     var checkReady: Bool {
@@ -67,12 +262,25 @@ final class SleepModel {
     var keyStatus = ""
     /// True while the decision service is being asked, for the panel’s status line.
     var checking = false
+    /// True while a "not finished" hold is waiting for the window to change before counting stillness again.
+    var waitingForChange = false
     /// The chosen window is not on screen right now. It stays chosen, with a warning.
     var chosenMissing = false
-    /// Skydive has been quit and its wake has not been confirmed. Kept so a
+    /// Keep the original process until its accepted Quit has actually completed.
+    private var quitCompleted: (() -> Bool)?
+
+    func rememberQuit(bundle: URL, text: String, completed: @escaping () -> Bool) {
+        pending = (bundle, text)
+        quitCompleted = completed
+    }
+
+    var waitingForQuit: Bool { quitCompleted?() == false }
+
+    /// Skydive was asked to quit and its wake has not been confirmed. Kept so a
     /// failed wake can be retried instead of leaving Skydive closed.
     private var pending: (bundle: URL, text: String)?
     var canRetryWake: Bool { pending != nil }
+    var blocksQuit: Bool { busy || canRetryWake }
     /// The answer to a finish check that is in flight.
     private enum Opinion {
         case verdict(Judge.Verdict)
@@ -95,8 +303,140 @@ final class SleepModel {
     var log: [String] = []
     var hasAccess = Skydive.canSendKeys
     /// Off by default: pressing Continue for the owner spends credits past Skydive’s pause.
-    var continuePastPause = UserDefaults.standard.bool(forKey: "continuePastUsagePause") {
-        didSet { UserDefaults.standard.set(continuePastPause, forKey: "continuePastUsagePause") }
+    // The owner's own settings. None of these is offered to Skydive on the main panel.
+
+    /// Stop the Mac sleeping while Skydive is paused, so the wake comes on time.
+    var keepAwake: Bool {
+        didSet { defaults.set(keepAwake, forKey: "keepAwake") }
+    }
+    private var notifyTask: Task<Void, Never>?
+    /// Post a notification when a wake goes through or fails.
+    var notifies: Bool {
+        didSet {
+            defaults.set(notifies, forKey: "notifyOnWake")
+            notifyTask?.cancel()
+            notifyTask = nil
+            notifyStatus = ""
+            guard notifies, !oldValue else { return }
+            notifyTask = Task {
+                let allowed = await Notices.ask()
+                guard !Task.isCancelled, notifies else { return }
+                notifyStatus = allowed ? "" : "Notifications are turned off for Tandem in System Settings."
+            }
+        }
+    }
+    var notifyStatus = ""
+    /// Apps the owner has made private, as bundle identifier to name. Their windows are never offered for watching.
+    var privateApps: [String: String] {
+        didSet {
+            defaults.set(privateApps, forKey: "privateApps")
+            dropPrivateWindows()
+        }
+    }
+    var opensAtLogin = false
+    var loginNeedsApproval = false
+    var loginStatus = ""
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.setupDone = defaults.bool(forKey: "setupDone")
+        self.endpoint = defaults.string(forKey: "judgeEndpoint") ?? ""
+        self.modelName = defaults.string(forKey: "judgeModel") ?? Judge.defaultModel
+        self.checkEnabled = defaults.object(forKey: "judgeEnabled") as? Bool ?? true
+        self.keepAwake = defaults.object(forKey: "keepAwake") as? Bool ?? true
+        self.notifies = defaults.bool(forKey: "notifyOnWake")
+        self.privateApps = defaults.dictionary(forKey: "privateApps") as? [String: String] ?? [:]
+        self.continuePastPause = defaults.bool(forKey: "continuePastUsagePause")
+        let delegate = SpeechDelegate { [weak self] id in
+            guard let self, self.activeUtteranceID == id else { return }
+            self.activeUtteranceID = nil
+            self.speaking = false
+        }
+        self.speechDelegate = delegate
+        self.speaker.delegate = delegate
+        refreshLoginItem()
+    }
+
+    func applyLoginStatus(_ status: SMAppService.Status, error: String? = nil) {
+        opensAtLogin = status == .enabled
+        loginNeedsApproval = status == .requiresApproval
+        if status == .requiresApproval {
+            loginStatus = "Approve Tandem in System Settings under Login Items."
+        } else if let error {
+            loginStatus = error
+        } else {
+            loginStatus = ""
+        }
+    }
+
+    func refreshLoginItem() {
+        applyLoginStatus(SMAppService.mainApp.status)
+    }
+
+    func setOpensAtLogin(_ on: Bool) {
+        var problem: String?
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            problem = error.localizedDescription
+        }
+        applyLoginStatus(SMAppService.mainApp.status, error: problem)
+    }
+
+    func openLoginItems() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
+    func refreshNotifyStatus() {
+        notifyTask?.cancel()
+        notifyTask = nil
+        guard notifies else {
+            notifyStatus = ""
+            return
+        }
+        notifyTask = Task {
+            let allowed = await Notices.isAllowed()
+            guard !Task.isCancelled, notifies else { return }
+            notifyStatus = allowed ? "" : "Notifications are turned off for Tandem in System Settings."
+        }
+    }
+
+    func isPrivate(_ window: WindowRef) -> Bool {
+        !window.bundle.isEmpty && privateApps[window.bundle] != nil
+    }
+
+    private func dropPrivateWindows() {
+        windows.removeAll { isPrivate($0) }
+        if case .window(let chosen) = trigger, isPrivate(chosen) {
+            trigger = Trigger.timers[0]
+            choosingWindow = true
+            chosenMissing = false
+        }
+    }
+
+    func validateNotPrivate(_ trigger: Trigger) throws {
+        if case .window(let window) = trigger, isPrivate(window) {
+            throw TandemError("That app is private, so Tandem won’t watch its windows.")
+        }
+    }
+
+    /// Make the chosen apps private. Anything that isn't an app with an identifier is skipped.
+    func addPrivateApps(_ apps: [URL]) {
+        for url in apps {
+            guard let id = Bundle(url: url)?.bundleIdentifier, !id.isEmpty else { continue }
+            privateApps[id] = FileManager.default.displayName(atPath: url.path).replacingOccurrences(
+                of: ".app", with: "")
+        }
+        Task { await refresh() }
+    }
+
+    func removePrivateApp(_ id: String) {
+        privateApps[id] = nil
+        Task { await refresh() }
+    }
+
+    var continuePastPause: Bool {
+        didSet { defaults.set(continuePastPause, forKey: "continuePastUsagePause") }
     }
 
     private var wakeRequested = false
@@ -118,9 +458,14 @@ final class SleepModel {
         refreshAccess()
         let screen = WindowWatcher.hasAccess
         if screen != hasScreenAccess { hasScreenAccess = screen }
+        let open = Skydive.isRunning
+        if open != skydiveOpen { skydiveOpen = open }
+        // Drop the note about closing Skydive once something has opened it again.
+        if toolStatus == Self.closedNote, open { toolStatus = "" }
         guard !busy else { return }
-        let found = await WindowWatcher.windows()
-        if found.map(\.id) != windows.map(\.id) || found.map(\.name) != windows.map(\.name) { windows = found }
+        // A private app is never listed, so it can never be watched.
+        let found = await WindowWatcher.windows().filter { !isPrivate($0) }
+        if found != windows || found.map(\.name) != windows.map(\.name) { windows = found }
         var missing = false
         if case .window(let chosen) = trigger {
             // Follow a retitled window. One that drops off the list stays chosen,
@@ -135,7 +480,9 @@ final class SleepModel {
     }
 
     /// Where pictures would go, for the line under "Finished when".
-    var serviceName: String { URL(string: endpoint)?.host ?? "the decision service" }
+    var serviceName: String {
+        URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines))?.host ?? "the decision service"
+    }
 
     /// The service the address names, or nil while the address is not a valid one.
     private var origin: String? { (try? Judge.endpoint(from: endpoint)).map(Judge.origin) }
@@ -198,8 +545,9 @@ final class SleepModel {
     func wakeNow() { wakeRequested = true }
 
     func sleep() {
-        guard !busy else { return }
+        guard canSleep else { return }
         // Busy from this line on, before anything is awaited.
+        toolStatus = ""
         stage = .preparing
         wakeRequested = false
         pending = nil
@@ -210,8 +558,14 @@ final class SleepModel {
     /// Reopen Skydive and send the note again, after a wake that failed.
     func retryWake() {
         guard !busy, let pending else { return }
+        guard !waitingForQuit else {
+            stage = .failed("Skydive is still quitting. Retry once it closes.")
+            return
+        }
+        quitCompleted = nil
         stage = .waking
         Task {
+            defer { announce() }
             do {
                 try await wake(bundle: pending.bundle, text: pending.text)
             } catch {
@@ -222,6 +576,7 @@ final class SleepModel {
 
     /// Give up on a failed wake. The note stays in its box.
     func forgetWake() {
+        quitCompleted = nil
         pending = nil
         stage = .idle
     }
@@ -231,15 +586,35 @@ final class SleepModel {
         stage = .failed(error.localizedDescription)
     }
 
+    nonisolated static func awakeOptions(for trigger: Trigger, keepAwake: Bool) -> ProcessInfo.ActivityOptions? {
+        guard keepAwake else { return nil }
+        switch trigger {
+        case .timer:
+            return [.idleSystemSleepDisabled, .userInitiated]
+        case .window:
+            return [.idleDisplaySleepDisabled, .idleSystemSleepDisabled, .userInitiated]
+        }
+    }
+
     private func run() async {
         // Everything the sleep depends on is read once here, so changes made in
         // the panel while it is under way can’t alter it.
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         let trigger = trigger
+        // A sleeping Mac stops timers and display sleep makes watched windows look still.
+        let awake = Self.awakeOptions(for: trigger, keepAwake: keepAwake).map {
+            ProcessInfo.processInfo.beginActivity(options: $0, reason: "Waiting to wake Skydive")
+        }
+        var didQuit = false
+        defer {
+            if let awake { ProcessInfo.processInfo.endActivity(awake) }
+            if didQuit || canRetryWake { announce() }
+        }
         do {
             guard Skydive.canSendKeys else {
                 throw TandemError("Tandem needs Accessibility access to wake Skydive with a message.")
             }
+            try validateNotPrivate(trigger)
             var watcher: WindowWatcher?
             var judge: Judge?
             var criterion = ""
@@ -248,7 +623,7 @@ final class SleepModel {
                 // A mistyped service address should stop the sleep before Skydive is quit.
                 if !criterion.isEmpty { judge = try makeJudge() }
                 // Prove the window can be seen before Skydive is quit.
-                let created = try await WindowWatcher(window)
+                let created = try await WindowWatcher(window) { try validateNotPrivate(.window($0)) }
                 guard case .frame = await created.sample() else {
                     throw TandemError("Tandem couldn’t see that window. Pick it again.")
                 }
@@ -257,12 +632,15 @@ final class SleepModel {
             let app = try Skydive.running()
             stage = .quitting
             note("Asked Skydive to quit")
-            let bundle = try await Skydive.quit(app)
+            let bundle = try await Skydive.quit(app) { url in
+                let recovery = trigger.wakeText(
+                    text, outcome: .wokenEarly, extra: "Tandem couldn’t finish the wait.")
+                rememberQuit(bundle: url, text: recovery) { app.isTerminated }
+            }
+            quitCompleted = nil
+            didQuit = true
+            skydiveOpen = false
             note("Skydive quit")
-            // From here Skydive is closed, so every failure must leave a way to reopen it.
-            pending = (
-                bundle, trigger.wakeText(text, outcome: .wokenEarly, extra: "Tandem had a problem while waiting.")
-            )
 
             let (outcome, verdict) = try await wait(
                 for: trigger, watcher: watcher, judge: judge, criterion: criterion)
@@ -278,9 +656,22 @@ final class SleepModel {
         }
     }
 
+    /// Tell the owner how the wake ended, if they asked to be told.
+    private func announce() {
+        guard notifies else { return }
+        switch stage {
+        case .finished(let text): Notices.post("Skydive is awake", text)
+        case .paused:
+            Notices.post("Skydive is paused", "It reached its usage limit. The message is waiting behind it.")
+        case .failed(let text): Notices.post("Tandem couldn’t wake Skydive", text)
+        default: break
+        }
+    }
+
     /// Reopen Skydive, send the note, and report honestly whether it went.
     private func wake(bundle: URL, text: String) async throws {
         let reopened = try await Skydive.open(bundle)
+        skydiveOpen = true
         note("Skydive reopened")
         let sent: Skydive.Sent
         do {
@@ -347,11 +738,8 @@ final class SleepModel {
             guard let watcher else { throw TandemError("Tandem lost track of that window.") }
             let end = start.addingTimeInterval(Double(limit) * 60)
             stillFor = 0
+            waitingForChange = false
             stage = .asleep(until: end, watching: window.app)
-            // A window stops redrawing when the display sleeps, which would look like “still”.
-            let awake = ProcessInfo.processInfo.beginActivity(
-                options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Watching a window for Tandem")
-            defer { ProcessInfo.processInfo.endActivity(awake) }
             let needed = Double(stillSeconds)
             // Kept from the first sample, so the service can compare then with now.
             var before: Data?
@@ -363,6 +751,7 @@ final class SleepModel {
             // Evidence for tuning: a gap close to the chosen length means it was nearly too short.
             defer {
                 checking = false
+                waitingForChange = false
                 record(
                     "Longest quiet gap before the window changed again: \(Int(stillness.longestGap)) s, with \(stillSeconds) s needed"
                 )
@@ -383,6 +772,7 @@ final class SleepModel {
                     case .frame(let pixels, let image):
                         misses = 0
                         stillFor = stillness.add(pixels, at: Date())
+                        waitingForChange = stillness.isHeld
                         if judge != nil && !sawFirst {
                             before = Judge.jpeg(of: image)
                             sawFirst = true
@@ -429,6 +819,7 @@ final class SleepModel {
                                 "Went still but doesn’t look finished (\(Self.percent(probability))). Waiting for it to change"
                             )
                             stillness.hold()
+                            waitingForChange = true
                             heldSince = Date()
                             stillFor = 0
                         case .verdict(.finished(let probability)):

@@ -7,12 +7,16 @@ struct WindowRef: Hashable, Identifiable {
     let id: CGWindowID
     let app: String
     let title: String
-    /// The owning process, used only to show the app’s icon beside the row.
+    /// The owning process, also used to show the app’s icon beside the row.
     var pid: pid_t = 0
+    /// The owning app's bundle identifier, so the owner's private apps can be left out.
+    var bundle = ""
 
     var name: String { title.isEmpty ? app : "“\(title)” in \(app)" }
 
-    static func == (left: Self, right: Self) -> Bool { left.id == right.id }
+    static func == (left: Self, right: Self) -> Bool {
+        left.id == right.id && left.pid == right.pid && left.bundle == right.bundle
+    }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
@@ -107,7 +111,8 @@ final class WindowWatcher {
                 NSRunningApplication(processIdentifier: app.processID)?.activationPolicy == .regular
             else { return nil }
             return WindowRef(
-                id: window.windowID, app: app.applicationName, title: window.title ?? "", pid: app.processID)
+                id: window.windowID, app: app.applicationName, title: window.title ?? "", pid: app.processID,
+                bundle: app.bundleIdentifier)
         }
         return arrange(found, frontToBack: frontToBack())
     }
@@ -140,14 +145,29 @@ final class WindowWatcher {
     private let filter: SCContentFilter
     private let configuration = SCStreamConfiguration()
 
-    init(_ window: WindowRef) async throws {
+    static func validateCapture(_ chosen: WindowRef, live: WindowRef, checkPrivacy: (WindowRef) throws -> Void)
+        throws
+    {
+        try checkPrivacy(live)
+        guard chosen == live, live.pid > 0 else {
+            throw TandemError("That window changed owners. Pick another.")
+        }
+    }
+
+    init(_ window: WindowRef, checkPrivacy: (WindowRef) throws -> Void) async throws {
         guard Self.hasAccess else {
             throw TandemError("Tandem needs Screen Recording access to wait on a window.")
         }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-        guard let match = content.windows.first(where: { $0.windowID == window.id }), match.frame.width > 0 else {
+        guard let match = content.windows.first(where: { $0.windowID == window.id }), match.frame.width > 0,
+            let owner = match.owningApplication
+        else {
             throw TandemError("That window is no longer open. Pick another.")
         }
+        let live = WindowRef(
+            id: match.windowID, app: owner.applicationName, title: match.title ?? "",
+            pid: owner.processID, bundle: owner.bundleIdentifier)
+        try Self.validateCapture(window, live: live, checkPrivacy: checkPrivacy)
         id = window.id
         filter = SCContentFilter(desktopIndependentWindow: match)
         configuration.width = Self.width

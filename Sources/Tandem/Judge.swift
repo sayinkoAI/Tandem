@@ -145,17 +145,20 @@ struct Judge {
         ) async -> URLRequest? { nil }
     }
 
+    static func answers(from data: Data, status: Int) throws -> [String: Double] {
+        if status == 200 { return try answers(from: data) }
+        // Response bodies can echo credentials or private request data.
+        let reason = HTTPURLResponse.localizedString(forStatusCode: status)
+        throw TandemError("Decision service returned HTTP \(status) (\(reason)).")
+    }
+
     func ask(_ questions: [String: String], context: Context?) async throws -> [String: Double] {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(
             for: request(questions: questions, context: context), delegate: NoRedirects())
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else {
-            let detail = String(decoding: data.prefix(200), as: UTF8.self)
-            throw TandemError("\(name) answered \(status). \(detail)")
-        }
-        return try Self.answers(from: data)
+        return try Self.answers(from: data, status: status)
     }
 
     /// The questions put to the model about the window picture. A failed or
@@ -195,7 +198,7 @@ struct Judge {
 enum KeyStore {
     private static func query(_ origin: String) -> [String: Any] {
         [
-            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "local.tandem.mac.judge",
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "ai.sayinko.tandem.judge",
             kSecAttrAccount as String: origin,
         ]
     }

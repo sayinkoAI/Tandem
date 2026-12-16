@@ -29,28 +29,92 @@ enum Skydive {
         }
     }
 
-    static func running() throws -> NSRunningApplication {
+    static var isRunning: Bool {
+        !runningCopies().isEmpty
+    }
+
+    private static func runningCopies() -> [NSRunningApplication] {
         let identity = SignedProcess.skydive
-        let matches = NSRunningApplication.runningApplications(withBundleIdentifier: identity.rawValue).filter {
+        return NSRunningApplication.runningApplications(withBundleIdentifier: identity.rawValue).filter {
             !$0.isTerminated && identity.matches(pid: $0.processIdentifier)
         }
-        guard matches.count == 1, let app = matches.first else {
+    }
+
+    nonisolated static func selectRunning<T>(_ matches: [T]) throws -> T {
+        guard !matches.isEmpty else {
             throw TandemError("Skydive isn’t open. Open it, then try again.")
+        }
+        guard matches.count == 1, let app = matches.first else {
+            throw TandemError("More than one copy of Skydive is running. Quit the extra copy, then try again.")
         }
         return app
     }
 
+    static func running() throws -> NSRunningApplication {
+        try selectRunning(runningCopies())
+    }
+
     /// A normal Quit request, never a force quit. Returns the bundle to reopen.
-    static func quit(_ app: NSRunningApplication) async throws -> URL {
+    static func quit(_ app: NSRunningApplication, accepted: (URL) -> Void = { _ in }) async throws -> URL {
         guard let url = app.bundleURL?.resolvingSymlinksInPath(), SignedProcess.skydive.matches(bundle: url) else {
             throw TandemError("Couldn’t verify the installed Skydive app. Nothing was quit.")
         }
         guard app.terminate() else { throw TandemError("Skydive declined to quit.") }
+        accepted(url)
         for _ in 0..<150 {
             if app.isTerminated { return url }
             try await Task.sleep(for: .milliseconds(100))
         }
+        if app.isTerminated { return url }
         throw TandemError("Skydive was asked to quit but is still open after 15 seconds.")
+    }
+
+    /// Start Skydive without sending anything. `note` records each step for the log.
+    static func launch(note: (String) -> Void) async throws {
+        let active = runningCopies()
+        if active.count > 1 {
+            _ = try selectRunning(active)
+        }
+        if let app = active.first {
+            // Bring the running copy forward best-effort and never start a second copy.
+            _ = app.activate()
+            return
+        }
+        let workspace = NSWorkspace.shared
+        // Skydive runs from its own copy in the home folder. The copy inside ChatGPT is
+        // the installer's, so it is tried last.
+        let home = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".codex/skydive/Skydive.app")
+        let installed = workspace.urlForApplication(withBundleIdentifier: SignedProcess.skydive.rawValue)
+        let embedded = workspace.urlForApplication(withBundleIdentifier: SignedProcess.chatGPT.rawValue)?
+            .appendingPathComponent("Contents/Resources/Skydive.app")
+        var tried: Set<String> = []
+        var problem = "Couldn’t find a verified Skydive app. Check your ChatGPT installation."
+        for url in [home, installed, embedded].compactMap({ $0?.resolvingSymlinksInPath() }) {
+            guard tried.insert(url.path).inserted, FileManager.default.fileExists(atPath: url.path) else {
+                continue
+            }
+            guard SignedProcess.skydive.matches(bundle: url) else {
+                note("Skipped an unverified Skydive at \(url.path)")
+                continue
+            }
+            do {
+                let app = try await open(url)
+                // Opening isn't enough: make sure it is still there a moment later.
+                try await Task.sleep(for: .seconds(2))
+                if !app.isTerminated {
+                    note("Started Skydive from \(url.path)")
+                    return
+                }
+                problem = "Skydive started and then closed again straight away."
+                note("Skydive from \(url.path) closed again straight away")
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                problem = error.localizedDescription
+                note("Couldn’t start Skydive from \(url.path): \(problem)")
+            }
+        }
+        throw TandemError(problem)
     }
 
     static func open(_ url: URL) async throws -> NSRunningApplication {

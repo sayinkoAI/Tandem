@@ -17,14 +17,76 @@ final class TandemMain: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "moon.stars", accessibilityDescription: "Tandem")
+        item.button?.image = .tandemMark(size: 18)
         item.button?.target = self
-        item.button?.action = #selector(toggle)
+        item.button?.action = #selector(clicked)
+        // A right-click offers Quit, as menu bar apps do. A plain click shows or hides the panel.
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         self.item = item
         NSApp.mainMenu = Self.menu()
         model.loadKeyState()
         panel = FloatingPanel(model: model)
-        toggle()
+        if !Self.launchedAtLogin { toggle() }
+        // The menu bar icon shows what Tandem is doing, so it can be read without opening the panel.
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showState() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        showState()
+    }
+
+    private var shown = ""
+
+    /// Idle: the plain mark. Waiting on a timer: green, with the time left. Watching a window:
+    /// green, with an eye. Needs attention: red.
+    private func showState() {
+        guard let button = item?.button else { return }
+        var symbol: String?
+        var text = ""
+        var tint: NSColor?
+        var help = "Tandem"
+        let lume = NSColor(red: 0.47, green: 0.98, blue: 0.27, alpha: 1)
+        switch model.stage {
+        case .idle, .finished:
+            break
+        case .preparing, .quitting:
+            tint = lume
+            help = "Tandem is pausing Skydive"
+        case .asleep(let until, let watching):
+            tint = lume
+            let left = max(0, Int(until.timeIntervalSinceNow.rounded(.up)))
+            let clock = "\(left / 60):\(String(format: "%02d", left % 60))"
+            if let watching {
+                symbol = model.checking ? "sparkle.magnifyingglass" : "eye.fill"
+                help =
+                    model.checking
+                    ? "Tandem is checking whether the job in \(watching) finished"
+                    : "Tandem is watching \(watching). Wakes Skydive anyway in \(clock)"
+            } else {
+                text = clock
+                help = "Tandem wakes Skydive in \(clock)"
+            }
+        case .waking:
+            tint = lume
+            symbol = "sun.max.fill"
+            help = "Tandem is waking Skydive"
+        case .paused:
+            tint = .systemRed
+            symbol = "pause.fill"
+            help = "Skydive is paused at its usage limit"
+        case .failed:
+            tint = .systemRed
+            symbol = "exclamationmark.triangle.fill"
+            help = "Tandem needs attention"
+        }
+        // Redraw only when something changed, so the menu bar isn't repainted every second.
+        let key = "\(symbol ?? "")|\(text)|\(tint?.description ?? "")"
+        button.toolTip = help
+        button.setAccessibilityLabel(help)
+        guard key != shown else { return }
+        shown = key
+        // The colour is drawn into the picture. The menu bar ignores a tint set on the button.
+        button.image = .tandemMark(size: 18, beside: symbol, text: text, colour: tint)
     }
 
     /// Tandem shows no menu bar, but paste, copy and select-all in its text boxes
@@ -45,9 +107,39 @@ final class TandemMain: NSObject, NSApplicationDelegate {
         return main
     }
 
+    /// True when macOS launched Tandem as a login item, so it stays tucked in the menu bar.
+    private static var launchedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+            event.eventID == kAEOpenApplication,
+            let prop = event.paramDescriptor(forKeyword: keyAEPropData)
+        else { return false }
+        return prop.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
     /// Quitting Tandem while Skydive is closed would leave nothing to reopen it.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        model.busy ? .terminateCancel : .terminateNow
+        model.blocksQuit ? .terminateCancel : .terminateNow
+    }
+
+    @objc private func clicked() {
+        guard NSApp.currentEvent?.type == .rightMouseUp, let item else { return toggle() }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(withTitle: "Show Tandem", action: #selector(show), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        let quit = menu.addItem(
+            withTitle: model.blocksQuit ? "Quit Tandem (wake Skydive first)" : "Quit Tandem",
+            action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.isEnabled = !model.blocksQuit
+        // Attach the menu only for this click, so a plain click still toggles the panel.
+        item.menu = menu
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    @objc private func show() {
+        guard let panel, !panel.isVisible else { return }
+        toggle()
     }
 
     @objc private func toggle() {

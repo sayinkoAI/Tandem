@@ -31,14 +31,6 @@ enum Trigger: Hashable, Identifiable {
         }
     }
 
-    /// Read back on the Sleep button, so a wrong pick is visible before pressing.
-    var summary: String {
-        switch self {
-        case .timer(let minutes): "Sleep for \(minutes) minute\(minutes == 1 ? "" : "s")"
-        case .window(let window): "Sleep until \(window.app) goes still"
-        }
-    }
-
     /// Whether this trigger might never happen, and so needs a time limit.
     var needsLimit: Bool {
         switch self {
@@ -55,13 +47,13 @@ enum Trigger: Hashable, Identifiable {
         case (.timer(let minutes), .timedOut), (.timer(let minutes), .sourceGone),
             (.timer(let minutes), .cantSee):
             "the \(minutes)-minute wait ended"
-        case (.window(let window), .met): "the window \(window.name) stopped changing"
+        case (.window(let window), .met): "the window in \(window.app) stopped changing"
         case (.window(let window), .wokenEarly):
-            "woken early, while the window \(window.name) was still changing"
+            "woken early while watching the window in \(window.app)"
         case (.window(let window), .timedOut):
-            "the time limit ran out while the window \(window.name) was still changing"
-        case (.window(let window), .sourceGone): "the window \(window.name) was closed"
-        case (.window(let window), .cantSee): "Tandem could no longer see the window \(window.name)"
+            "the time limit ran out while watching the window in \(window.app)"
+        case (.window(let window), .sourceGone): "the window in \(window.app) was closed"
+        case (.window(let window), .cantSee): "Tandem could no longer see the window in \(window.app)"
         }
     }
 

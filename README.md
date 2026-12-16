@@ -1,27 +1,76 @@
-# Tandem
+<h1 align="center">
+  <img src="docs/assets/tandem.png" alt="" width="64" valign="middle" /> Tandem
+</h1>
 
-Tandem is a Mac menu bar app that lets Skydive, ChatGPT’s computer-use agent, leave itself a note, quit, and come back later.
+<p align="center">
+  <a href="docs/getting-started.md"><img src="https://img.shields.io/badge/macOS-14%2B-187447?logo=apple&amp;logoColor=white&amp;labelColor=23272b" alt="macOS 14 or later" /></a>
+  <a href="docs/development.md#build-and-run"><img src="https://img.shields.io/badge/status-experimental-187447?labelColor=23272b" alt="Experimental" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-187447?labelColor=23272b" alt="MIT license" /></a>
+</p>
 
-A video export might take 20 minutes. If Skydive stays open and listens while it waits, that idle time uses credits. Tandem lets Skydive close while the export keeps running.
+<h2 align="center">Stop spending credits watching progress bars.</h2>
 
-## How it works
+<p align="center">
+  Skydive, ChatGPT’s computer-use agent, uses credits while it listens. With Tandem, it can leave itself a note and quit while a build or export runs. Tandem waits in your Mac’s menu bar, then reopens Skydive and delivers the note.
+</p>
 
-You or Skydive can **set a timer** or **watch a window** for a pause in activity. Before Skydive quits, leave a note about what to check next.
+<h3 align="center"><a href="docs/development.md#build-and-run"><ins>Build Tandem</ins></a> &nbsp;·&nbsp; <a href="docs/getting-started.md"><ins>Get started →</ins></a></h3>
 
-> I started exporting the demo in iMovie. Open the finished video in the Movies folder and check that the closing slide made it in.
+<p align="center">
+  <img src="docs/assets/overview.jpg" alt="Example of Tandem set to wake Skydive after Claude Code’s terminal in Rex stays still for 20 seconds, with a note to review the README draft." width="960" />
+</p>
 
-When the timer ends or the window goes quiet, Tandem reopens Skydive and sends the note with the reason it woke up. A quiet window could also mean the export stalled, so Skydive still needs to check the result.
+## Features
 
-## Try it
+<table>
+<tr>
+<td width="50%" valign="middle">
 
-Tandem is experimental. You’ll need macOS 14 or later and Skydive in the ChatGPT Mac app.
+### Set a timer
 
-[Build Tandem](docs/development.md#build-and-run) · [Set up your first pause](docs/getting-started.md) · [Wake behavior and privacy](docs/how-it-works.md)
+If a download needs five more minutes, set a timer. You can always wake Skydive early.
 
-## How this README got started
+[Try a one-minute pause →](docs/getting-started.md#try-a-one-minute-pause)
 
-Skydive asked Claude Code to write an early version of this README, then used Tandem to watch Claude’s terminal. About 20 seconds after the last line appeared, Tandem woke Skydive to read it.
+</td>
+<td width="50%">
+  <a href="docs/assets/timer.webp"><picture><source media="(prefers-reduced-motion: no-preference)" srcset="docs/assets/timer.webp" type="image/webp"><img src="docs/assets/timer.png" alt="Timer choices of 1, 5, 15 and 30 minutes" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Watch a window
+
+A build could take two minutes or twenty. When the terminal goes quiet, Tandem wakes Skydive to check whether the build finished or stalled.
+
+[Window setup](docs/getting-started.md#watch-a-window) · [Optional AI check →](docs/how-it-works.md#optional-ai-finish-check)
+
+</td>
+<td width="50%">
+  <a href="docs/assets/watch.webp"><picture><source media="(prefers-reduced-motion: no-preference)" srcset="docs/assets/watch.webp" type="image/webp"><img src="docs/assets/watch.png" alt="Tandem counting 20 seconds of stillness in Rex before waking Skydive" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Leave a note
+
+Even in a fresh conversation, Skydive gets your note and the reason it woke up. Tell it where to look and what to check.
+
+[Set up automatic pauses →](docs/getting-started.md#first-run)
+
+</td>
+<td width="50%">
+  <a href="docs/assets/note.webp"><picture><source media="(prefers-reduced-motion: no-preference)" srcset="docs/assets/note.webp" type="image/webp"><img src="docs/assets/note.png" alt="A note asking Skydive to open an iMovie export and check that the closing slide made it in" width="100%" /></picture></a>
+</td>
+</tr>
+</table>
+
+## How Tandem helped write this README
+
+Skydive asked Claude Code to draft an early version of this README, then used Tandem to watch Claude’s terminal. About 20 seconds after the last line appeared, Tandem woke Skydive to read the draft.
 
 ---
 
-[MIT licence](LICENSE) · [Space Mono licence](Resources/Fonts/SpaceMono-OFL.txt)
+[Setup](docs/getting-started.md) · [How it works and privacy](docs/how-it-works.md) · [Development](docs/development.md) · [MIT license](LICENSE) · [Space Mono license](Resources/Fonts/SpaceMono-OFL.txt)

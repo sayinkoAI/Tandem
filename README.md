@@ -14,7 +14,7 @@
   Skydive, ChatGPT’s computer-use agent, uses credits while it listens. With Tandem, it can leave itself a note and quit while a build or export runs. Tandem waits in your Mac’s menu bar, then reopens Skydive and delivers the note.
 </p>
 
-<h3 align="center"><a href="docs/development.md#build-and-run"><ins>Build Tandem</ins></a> &nbsp;·&nbsp; <a href="docs/getting-started.md"><ins>Get started →</ins></a></h3>
+<h3 align="center"><a href="#installation"><ins>Install Tandem</ins></a> &nbsp;·&nbsp; <a href="docs/getting-started.md"><ins>Get started →</ins></a></h3>
 
 <p align="center">
   <img src="docs/assets/overview.jpg" alt="Example of Tandem set to wake Skydive after Claude Code’s terminal in Rex stays still for 15 seconds, with a note to review the README draft." width="960" />
@@ -67,10 +67,21 @@ Even in a fresh conversation, Skydive gets your note and the reason it woke up. 
 </tr>
 </table>
 
-## How Tandem helped write this README
+## Installation
 
-Skydive asked Claude Code to draft an early version of this README, then used Tandem to watch Claude’s terminal. About 20 seconds after the last line appeared, Tandem woke Skydive to read the draft.
+Tandem runs on macOS 14 or later and works with Skydive in the ChatGPT Mac app. To build from source, install Xcode or Apple’s Command Line Tools with Swift 6 and the macOS 26 SDK or later.
+
+Run these commands in Terminal.
+
+```sh
+git clone https://github.com/sayinkoAI/tandem.git
+cd tandem
+make build
+open build/Tandem.app
+```
+
+Follow the [first-run checklist](docs/getting-started.md#first-run) to enable Accessibility so Tandem can deliver wake notes. Screen Recording is only needed to watch a window.
 
 ---
 
-[Setup](docs/getting-started.md) · [How it works and privacy](docs/how-it-works.md) · [Development](docs/development.md) · [MIT license](LICENSE) · [Space Mono license](Resources/Fonts/SpaceMono-OFL.txt)
+[Setup](docs/getting-started.md) · [How it works and privacy](docs/how-it-works.md) · [Development](docs/development.md) · [MIT license](LICENSE)

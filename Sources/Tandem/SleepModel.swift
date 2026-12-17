@@ -643,10 +643,11 @@ final class SleepModel {
         if current != hasAccess { hasAccess = current }
     }
 
-    /// Keep the window list current while the panel is idle.
+    /// Keep the window list current while the panel is idle and visible.
     func refresh() async {
-        // Don't poll ScreenCaptureKit or re-verify Skydive's code signature while editing Settings.
-        guard !showsSettings else { return }
+        // Don't poll ScreenCaptureKit or re-verify Skydive's code signature while editing Settings
+        // or while the panel is hidden in the menu bar.
+        guard !showsSettings, panel?.isVisible != false else { return }
         refreshAccess()
         let screen = WindowWatcher.hasAccess
         if screen != hasScreenAccess { hasScreenAccess = screen }

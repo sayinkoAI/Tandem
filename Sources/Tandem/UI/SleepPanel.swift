@@ -867,7 +867,10 @@ struct SleepPanel: View {
 
     private func windowIcon(_ window: WindowRef) -> NSImage? {
         if window.pid > 0 {
-            return NSRunningApplication(processIdentifier: window.pid)?.icon
+            if !window.bundle.isEmpty, let cached = Self.bundleIcons[window.bundle] { return cached }
+            let icon = NSRunningApplication(processIdentifier: window.pid)?.icon
+            if let icon, !window.bundle.isEmpty { Self.bundleIcons[window.bundle] = icon }
+            return icon
         }
         // Rendered previews have no live process. Look up their sample apps locally.
         guard !refreshes else { return nil }

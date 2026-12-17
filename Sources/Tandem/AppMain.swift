@@ -160,6 +160,7 @@ final class TandemMain: NSObject, NSApplicationDelegate {
         } else {
             panel.place(under: item?.button)
             panel.makeKeyAndOrderFront(nil)
+            Task { await model.refresh() }
         }
     }
 }

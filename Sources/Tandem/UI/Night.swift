@@ -162,6 +162,7 @@ private struct Contours: View {
                 context.stroke(path, with: .color(Color.lume.opacity(ring % 5 == 0 ? 0.10 : 0.045)), lineWidth: 0.6)
             }
         }
+        .drawingGroup()
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -206,10 +207,13 @@ struct PanelButton: ButtonStyle {
             .frame(minWidth: 30, maxWidth: expand ? .infinity : nil, minHeight: height)
             .background {
                 // The shadow belongs to the key, not to the lettering on it.
-                shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
-                    .shadow(
-                        color: primary ? Color.lume.opacity(0.2) : .black.opacity(0.3), radius: primary ? 5 : 1,
-                        y: primary ? 0 : 1)
+                // Skip offscreen shadow passes on ordinary keys so scrolling stays smooth.
+                let fill = shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+                if primary {
+                    fill.shadow(color: Color.lume.opacity(0.2), radius: 5, y: 0)
+                } else {
+                    fill
+                }
                 if destructive { shape.fill(Color.signal.opacity(0.24)) }
             }
             .overlay(shape.fill(.white.opacity(configuration.isPressed ? 0.16 : 0)))
@@ -237,7 +241,9 @@ extension View {
                     colors: [.white.opacity(0.07), .clear], center: .topLeading, startRadius: 0, endRadius: 420)
                 LinearGradient(colors: [.clear, .black.opacity(0.28)], startPoint: .center, endPoint: .bottom)
                 if showContours { Contours() }
-            }.clipShape(edge)
+            }
+            .clipShape(edge)
+            .drawingGroup()
         }
         .overlay {
             edge.strokeBorder(

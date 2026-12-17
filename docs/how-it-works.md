@@ -9,13 +9,13 @@ Tandem asks Skydive to quit normally and waits for a timer or a change in one wi
 | Trigger | When Tandem wakes Skydive | Permission for the trigger |
 | --- | --- | --- |
 | Timer | After 1, 5, 15 or 30 minutes | None |
-| Window | After 20 seconds, 1 minute or 5 minutes of stillness | Screen Recording |
+| Window | After 5 to 300 seconds of stillness (15 by default) | Screen Recording |
 
 Both modes need Accessibility to deliver the note. A window watch also has a deadline of 15, 30, 60 or 120 minutes. Tandem wakes Skydive if the window closes or the deadline passes, even if a finish check asked it to wait. Tandem includes the reason in the note so Skydive knows what to check.
 
 ### How Tandem detects stillness
 
-Every two seconds, Tandem compares a small greyscale image of the selected window with recent images in memory. It tolerates small pixel differences and alternation between two frames, such as a blinking cursor. A ticking timer, spinner or playing video usually produces enough new frames to keep the wait going.
+Tandem usually samples every two seconds, with an extra check when the chosen interval ends between samples. It compares a small greyscale image of the selected window with recent images in memory. It tolerates small pixel differences and alternation between two frames, such as a blinking cursor. A ticking timer, spinner or playing video usually produces enough new frames to keep the wait going.
 
 - **Early wakes.** A covered or minimised window, a background tab or a sleeping display can stop redrawing. Keep the progress window visible. For long silent build steps, use a longer interval or a timer.
 - **Late wakes.** An animated advert or clock can keep a finished page changing. Set **Wake anyway after** to a useful upper bound.
@@ -60,13 +60,16 @@ If a held window stays unchanged for another 10 minutes, Tandem wakes Skydive to
 
 Tandem waits for an unlocked desktop. It tries to open the signed Skydive app up to three times, with delays of one and two seconds. A [usage pause](getting-started.md#usage-limits) can appear before or after submission.
 
-Tandem looks for a focused, empty composer and pastes the note once. If another app takes focus, Tandem tries to restore it. Before submitting, it checks the editor identity, keyboard focus and character count. It treats the same editor staying empty for a second as evidence of submission. Check Skydive’s conversation to confirm the result.
+Before reopening a closed Skydive, Tandem temporarily switches Skydive’s launch mode to Typing so it opens directly into its **Control computer** box with keyboard focus, then restores your previous preference (such as Voice) once delivery finishes. If **Settings → After wake** is set to **Voice** (or **Match Skydive** when Skydive was in Voice mode), Tandem switches Skydive back to Voice after confirming the note was sent.
+
+Tandem checks for a single empty, focused editor and pastes the note once. If Skydive already reports **Working** or already has text in the box, Tandem stops without pasting. Before pressing Return, it verifies the editor identity, keyboard focus and character count again. It treats the same editor staying empty for a second as evidence of submission. Check Skydive’s conversation to confirm delivery.
 
 | Symptom | What to do |
 | --- | --- |
 | Skydive took more than 15 seconds to quit | Wait for it to close, then choose **Retry wake**. Tandem never forces it to quit. |
-| Skydive didn’t open or the editor never got focus | Check Accessibility and any open dialogs. Choose **Retry wake** if offered. |
-| Delivery is uncertain | Check the draft and conversation. Press Return only if the note is still in the box and hasn’t already been sent. Dismiss the wake after checking. |
+| Skydive didn’t open or Tandem couldn’t find an empty box | Check Accessibility and any open dialogs. Choose **Retry wake** if offered. |
+| Skydive is already working | Check what Skydive is doing. Choose **Dismiss this wake** if it has the context, or **Retry note** once it is idle if it still needs the note. |
+| The note is in the box or delivery is uncertain | Check the draft and conversation. Press Return only if the note is still in the box and hasn’t already been sent. Dismiss the wake after checking. |
 | The panel says Skydive is paused | Review the usage notice before choosing **Continue in Skydive**. |
 
 ### After restarting Tandem

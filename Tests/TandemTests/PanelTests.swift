@@ -17,6 +17,86 @@ import Testing
         return (model, defaults)
     }
 
+    @Test func instructionsUseThirtySecondsRegardlessOfWindowSettings() {
+        let (model, _) = makeModel()
+        model.setStillSeconds(90)
+        #expect(SleepModel.skydiveInstructions.contains("more than 30 seconds"))
+        #expect(model.stillSeconds == 90)
+    }
+
+    @Test func wakeModeDefaultsToTextPersistsAndResolvesVoice() {
+        let (model, defaults) = makeModel()
+        #expect(model.wakeMode == .text)
+        #expect(!SleepModel.WakeMode.text.startsVoice(wasVoice: true))
+        #expect(SleepModel.WakeMode.voice.startsVoice(wasVoice: false))
+        #expect(SleepModel.WakeMode.match.startsVoice(wasVoice: true))
+        #expect(!SleepModel.WakeMode.match.startsVoice(wasVoice: false))
+        model.wakeMode = .voice
+        #expect(SleepModel(defaults: defaults).wakeMode == .voice)
+        model.wakeMode = .match
+        #expect(SleepModel(defaults: defaults).wakeMode == .match)
+    }
+
+    @Test func settingsViewHasScrollableDocumentTallerThanViewport() {
+        let (model, _) = makeModel()
+        model.showsSettings = false
+        let panel = FloatingPanel(model: model)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        model.showsSettings = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        panel.contentView?.layoutSubtreeIfNeeded()
+
+        func findScrollViews(_ view: NSView) -> [NSScrollView] {
+            var out: [NSScrollView] = []
+            if let sv = view as? NSScrollView { out.append(sv) }
+            for sub in view.subviews { out.append(contentsOf: findScrollViews(sub)) }
+            return out
+        }
+        let svs = panel.contentView.map(findScrollViews) ?? []
+        #expect(!svs.isEmpty)
+        if let sv = svs.first, let doc = sv.documentView, let root = panel.contentView {
+            #expect(doc.frame.height > sv.contentView.bounds.height)
+            if let hit = root.hitTest(NSPoint(x: 200, y: 300)),
+                let cg = CGEvent(
+                    scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -100, wheel2: 0, wheel3: 0),
+                let ev = NSEvent(cgEvent: cg)
+            {
+                let before = sv.contentView.bounds.origin.y
+                hit.scrollWheel(with: ev)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                #expect(sv.contentView.bounds.origin.y > before)
+            }
+        }
+    }
+
+    @Test func stillnessDefaultsToFifteenAndRemembersWholeSeconds() {
+        let (model, defaults) = makeModel()
+        #expect(model.stillSeconds == 15)
+        model.setStillSeconds(1)
+        #expect(model.stillSeconds == 5)
+        model.setStillSeconds(900)
+        #expect(model.stillSeconds == 300)
+        model.setStillSeconds(77)
+        #expect(Trigger.stillLabel(model.stillSeconds) == "77 s")
+        model.selectWindow(WindowRef(id: 1, app: "Rex", title: "tests"))
+        model.stage = .asleep(until: .now, watching: "Rex")
+        model.setStillSeconds(15)
+        #expect(model.stillSeconds == 77)
+        #expect(SleepModel(defaults: defaults).stillSeconds == 77)
+    }
+
+    @Test func anAlreadyWorkingAgentKeepsTheNoteUntilDismissal() {
+        let (model, _) = makeModel()
+        model.hasAccess = true
+        model.message = "Check the build"
+        model.rememberQuit(bundle: URL(fileURLWithPath: "/test.app"), text: model.message) { true }
+        model.stage = .notePending
+        #expect(model.canRetryWake && !model.busy && !model.canSleep)
+        #expect(!model.blocksQuit)
+        model.forgetWake()
+        #expect(model.message == "Check the build" && !model.canRetryWake && model.canSleep)
+    }
+
     @Test func requiresAnExplicitWindowBeforePausing() {
         let (model, _) = makeModel()
         model.hasAccess = true
@@ -255,6 +335,7 @@ import Testing
                 "finished", .finished("Message sent. Check Skydive for the reply."),
                 ["Sent with the field’s Return action"]
             ),
+            ("working", .notePending, ["Skydive is already working. The note was not pasted."]),
             ("paused", .paused, ["Sent with a Return key sent to Skydive", "Skydive paused for its usage limit"]),
             ("settings", .idle, []),
             ("connected", .idle, []),
@@ -282,7 +363,10 @@ import Testing
             model.showsSettings = name == "settings" || name == "connected"
             if name == "speech" { model.tool = .speech }
             if name == "close" { model.tool = .close }
-            if name == "note" {
+            if name == "working" {
+                model.rememberQuit(bundle: URL(fileURLWithPath: "/test.app"), text: "Resume") { true }
+            }
+            if name == "note" || name == "working" {
                 model.message = "I started the app build in Rex. Check the output and report any errors."
             }
             if name == "checkoff" || name == "checkready" { model.trigger = .window(model.windows[0]) }

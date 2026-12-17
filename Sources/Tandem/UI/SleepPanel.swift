@@ -48,17 +48,26 @@ struct SleepPanel: View {
                     .help("Hide this panel. Tandem keeps running in the menu bar.")
                     .buttonStyle(PanelButton(height: 30, inset: 8))
             }.font(Self.label).textCase(.uppercase).tracking(0.9).buttonStyle(PanelButton(height: 30, inset: 9))
+            .contentShape(Rectangle())
+            .windowDrag()
 
             PanelRule()
             if !model.showsSettings && !model.inSetup {
                 skydiveBar
                 if !model.busy && !model.canRetryWake && model.tool != .close { operations }
             }
-            // The middle fills the panel. Content shorter than it stretches to fit, so there
-            // is no empty band above the main button, and anything taller scrolls.
-            GeometryReader { room in
-                ScrollView { content.frame(minHeight: room.size.height, alignment: .top) }
-                    .id(model.showsSettings).id(model.inSetup).id(model.tool)
+            if model.showsSettings {
+                ScrollView(.vertical) { content }
+                    .scrollIndicators(.visible)
+                    .noScrollEdgeBlur()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // The middle fills the panel. Content shorter than it stretches to fit, so there
+                // is no empty band above the main button, and anything taller scrolls.
+                GeometryReader { room in
+                    ScrollView { content.frame(minHeight: room.size.height, alignment: .top) }
+                        .id(model.inSetup).id(model.tool)
+                }
             }
             if !model.showsSettings && model.inSetup {
                 Button {
@@ -75,8 +84,6 @@ struct SleepPanel: View {
         .padding(18)
         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         .pianoGlass(showContours: !model.showsSettings)
-        .contentShape(Rectangle())
-        .windowDrag()
         .buttonStyle(PanelButton())
         .foregroundStyle(Color.white)
         .tint(Color.lume)
@@ -331,6 +338,36 @@ struct SleepPanel: View {
 
     @ViewBuilder private var settings: some View {
         card {
+            settingTitle("After wake", icon: "mic")
+            HStack(spacing: 8) {
+                ForEach(SleepModel.WakeMode.allCases) { mode in
+                    chip(mode.label, chosen: model.wakeMode == mode) { model.wakeMode = mode }
+                }
+            }
+            Text(
+                model.wakeMode == .text
+                    ? "Tandem opens Skydive in Typing mode to send the note reliably, then leaves it in Text."
+                    : model.wakeMode == .voice
+                        ? "Tandem sends the note in Typing mode, then starts Voice in Skydive (turns on Skydive’s mic)."
+                        : "Tandem sends the note in Typing mode, then starts Voice only if Skydive was in Voice mode before sleeping."
+            )
+            .font(.callout).foregroundStyle(.white.opacity(0.74))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        card {
+            Toggle(isOn: $model.continuePastPause) {
+                HStack(spacing: 9) {
+                    Image(systemName: "creditcard").foregroundStyle(Color.lume)
+                        .frame(width: 28, height: 28).background(
+                            Color.lume.opacity(0.12), in: CutPanel(cut: 5))
+                    Text("Continue past usage limits").font(.headline)
+                    Spacer()
+                }
+            }.toggleStyle(.switch)
+            Text("Allow Tandem to press Continue in Skydive. This can spend extra credits.")
+                .font(.callout).foregroundStyle(.white.opacity(0.74))
+        }
+        card {
             Toggle(isOn: $model.checkEnabled) {
                 HStack(spacing: 9) {
                     Image(systemName: "viewfinder").foregroundStyle(Color.lume)
@@ -448,19 +485,6 @@ struct SleepPanel: View {
             }
         }
         card {
-            Toggle(isOn: $model.continuePastPause) {
-                HStack(spacing: 9) {
-                    Image(systemName: "creditcard").foregroundStyle(Color.lume)
-                        .frame(width: 28, height: 28).background(
-                            Color.lume.opacity(0.12), in: CutPanel(cut: 5))
-                    Text("Continue past usage limits").font(.headline)
-                    Spacer()
-                }
-            }.toggleStyle(.switch)
-            Text("Allow Tandem to press Continue in Skydive. This can spend extra credits.")
-                .font(.callout).foregroundStyle(.white.opacity(0.74))
-        }
-        card {
             settingTitle("Speech voice", icon: "waveform")
             HStack(spacing: 8) {
                 Picker(
@@ -468,7 +492,7 @@ struct SleepPanel: View {
                     selection: Binding(
                         get: { model.voice?.identifier ?? "" }, set: { model.voiceID = $0 })
                 ) {
-                    ForEach(SleepModel.voices, id: \.identifier) { voice in
+                    ForEach(model.availableVoices, id: \.identifier) { voice in
                         Text(SleepModel.label(for: voice)).tag(voice.identifier)
                     }
                 }
@@ -631,12 +655,7 @@ struct SleepPanel: View {
             // they can be read and set in one look.
             let checking =
                 model.checkReady && !model.criterion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            optionRow(
-                checking ? "Check when unchanged for" : "Wake when unchanged for", Trigger.stillChoices,
-                label: Trigger.stillLabel, chosen: model.stillSeconds
-            ) {
-                model.stillSeconds = $0
-            }
+            stillnessControl(checking: checking)
             optionRow("Wake anyway after", Trigger.limits, label: Trigger.limitLabel, chosen: model.limit) {
                 model.limit = $0
             }
@@ -677,6 +696,28 @@ struct SleepPanel: View {
                 }
             }
         }
+    }
+
+    private func stillnessControl(checking: Bool) -> some View {
+        let title = checking ? "Check if still for" : "Wake if still for"
+        let range = Trigger.stillRange
+        let seconds = Binding(get: { model.stillSeconds }, set: { model.setStillSeconds($0) })
+        return HStack(spacing: 8) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.9))
+                .fixedSize()
+            Slider(
+                value: Binding(get: { Double(seconds.wrappedValue) }, set: { seconds.wrappedValue = Int($0.rounded()) }),
+                in: Double(range.lowerBound)...Double(range.upperBound)
+            ) { Text(title) }
+            .labelsHidden()
+            .accessibilityValue("\(model.stillSeconds) seconds")
+            Text(Trigger.stillLabel(model.stillSeconds)).font(.mono(12)).foregroundStyle(Color.lume)
+                .frame(width: 42, alignment: .trailing)
+            Stepper(title, value: seconds, in: range).labelsHidden()
+                .accessibilityValue("\(model.stillSeconds) seconds")
+        }
+        .frame(height: 26)
+        .help("Choose 5 seconds to 5 minutes. Use the arrows to adjust by one second.")
     }
 
     private func optionRow(
@@ -773,13 +814,18 @@ struct SleepPanel: View {
             }
         case .paused:
             VStack(alignment: .leading, spacing: 8) {
-                Label(
-                    "Skydive is paused at its usage limit. The message is waiting behind it.",
-                    systemImage: "pause.circle.fill"
-                )
+                Label(model.usagePauseMessage, systemImage: "pause.circle.fill")
                 .foregroundStyle(Color.signal)
                 .fixedSize(horizontal: false, vertical: true)
                 Button("Continue in Skydive") { model.pressContinue() }.commandType()
+            }
+        case .notePending:
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Skydive is already working", systemImage: "eye").foregroundStyle(Color.lume)
+                Text("Tandem didn’t send the note. Check Skydive before trying again.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Dismiss this wake") { model.forgetWake() }.commandType()
+                Button("Retry note") { model.retryWake() }.commandType()
             }
         case .failed(let text):
             VStack(alignment: .leading, spacing: 8) {
@@ -788,7 +834,7 @@ struct SleepPanel: View {
                 if model.needsDraftReview {
                     Button("Dismiss after checking Skydive") { model.forgetWake() }.commandType()
                 } else if model.canRetryWake {
-                    // Skydive is closed. Starting a new sleep can’t work until it is back.
+                    // A wake can fail before launch or after launch but before paste.
                     Button("Retry wake") { model.retryWake() }.commandType()
                     Button("Forget this wake") { model.forgetWake() }.commandType()
                     Text("Your note stays in the box.")
@@ -864,11 +910,18 @@ struct SleepPanel: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
+    private static var bundleIcons: [String: NSImage] = [:]
+
     private static func icon(forBundle id: String) -> NSImage {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-            return NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil) ?? NSImage()
+        if let cached = bundleIcons[id] { return cached }
+        let image: NSImage
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+            image = NSWorkspace.shared.icon(forFile: url.path)
+        } else {
+            image = NSImage(systemSymbolName: "app.dashed", accessibilityDescription: nil) ?? NSImage()
         }
-        return NSWorkspace.shared.icon(forFile: url.path)
+        bundleIcons[id] = image
+        return image
     }
 
     /// Let the owner pick apps from the Applications folder.
@@ -1028,6 +1081,11 @@ struct FocusArea: NSViewRepresentable {
 final class FloatingPanel: NSPanel, NSWindowDelegate {
     private let model: SleepModel
     private var placing = false
+    nonisolated(unsafe) private var deactivateObserver: NSObjectProtocol?
+
+    deinit {
+        if let deactivateObserver { NotificationCenter.default.removeObserver(deactivateObserver) }
+    }
 
     override func orderOut(_ sender: Any?) {
         model.lockSettings()
@@ -1035,6 +1093,9 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        // Ignore transient key changes while Tandem itself is still active (e.g. scrolling
+        // or opening a picker menu). Switching to another app fires didResignActive below.
+        guard !NSApp.isActive else { return }
         model.handlePanelResignKey()
     }
 
@@ -1062,6 +1123,11 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         contentView = panelSurface(SleepPanel(model: model) { [weak self] in self?.orderOut(nil) })
         model.panel = self
         delegate = self
+        deactivateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main
+        ) { [weak model] _ in
+            MainActor.assumeIsolated { model?.handlePanelResignKey() }
+        }
     }
 
     /// Remember where the panel was dragged to, ignoring positions Tandem set itself.
@@ -1130,6 +1196,11 @@ extension View {
     /// own "movable by background" setting does not reach through SwiftUI content.
     @ViewBuilder func windowDrag() -> some View {
         if #available(macOS 15, *) { gesture(WindowDragGesture()) } else { self }
+    }
+
+    /// Avoid stacking a real-time Liquid Glass scroll-edge blur inside NSGlassEffectView.
+    @ViewBuilder func noScrollEdgeBlur() -> some View {
+        if #available(macOS 26, *) { scrollEdgeEffectStyle(.none, for: .all) } else { self }
     }
 
     /// A placeholder drawn by Tandem. The system's own is too dim on the dark fields

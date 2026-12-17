@@ -17,7 +17,7 @@
 <h3 align="center"><a href="docs/development.md#build-and-run"><ins>Build Tandem</ins></a> &nbsp;·&nbsp; <a href="docs/getting-started.md"><ins>Get started →</ins></a></h3>
 
 <p align="center">
-  <img src="docs/assets/overview.jpg" alt="Example of Tandem set to wake Skydive after Claude Code’s terminal in Rex stays still for 20 seconds, with a note to review the README draft." width="960" />
+  <img src="docs/assets/overview.jpg" alt="Example of Tandem set to wake Skydive after Claude Code’s terminal in Rex stays still for 15 seconds, with a note to review the README draft." width="960" />
 </p>
 
 ## Features
@@ -48,7 +48,7 @@ A build could take two minutes or twenty. When the terminal goes quiet, Tandem w
 
 </td>
 <td width="50%">
-  <a href="docs/assets/watch.webp"><picture><source media="(prefers-reduced-motion: no-preference)" srcset="docs/assets/watch.webp" type="image/webp"><img src="docs/assets/watch.png" alt="Tandem counting 20 seconds of stillness in Rex before waking Skydive" width="100%" /></picture></a>
+  <a href="docs/assets/watch.webp"><picture><source media="(prefers-reduced-motion: no-preference)" srcset="docs/assets/watch.webp" type="image/webp"><img src="docs/assets/watch.png" alt="Tandem counting 15 seconds of stillness in Rex before waking Skydive" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>

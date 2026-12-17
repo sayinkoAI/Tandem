@@ -5,14 +5,24 @@ enum SignedProcess: String {
     case chatGPT = "com.openai.codex"
     case skydive = "com.openai.sky.dive"
 
-    private var requirement: SecRequirement? {
+    nonisolated(unsafe) private static let cachedChatGPT = compileRequirement(for: chatGPT.rawValue)
+    nonisolated(unsafe) private static let cachedSkydive = compileRequirement(for: skydive.rawValue)
+
+    private static func compileRequirement(for identifier: String) -> SecRequirement? {
         let rule =
-            "anchor apple generic and identifier \"\(rawValue)\" and certificate leaf[subject.OU] = \"2DC432GLL2\""
+            "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"2DC432GLL2\""
         var requirement: SecRequirement?
         guard SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess else {
             return nil
         }
         return requirement
+    }
+
+    private var requirement: SecRequirement? {
+        switch self {
+        case .chatGPT: Self.cachedChatGPT
+        case .skydive: Self.cachedSkydive
+        }
     }
 
     func matches(bundle: URL) -> Bool {

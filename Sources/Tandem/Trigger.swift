@@ -11,8 +11,13 @@ enum Trigger: Hashable, Identifiable {
     enum Outcome { case met, wokenEarly, timedOut, sourceGone, cantSee }
 
     static let timers: [Trigger] = [1, 5, 15, 30].map { .timer(minutes: $0) }
-    /// Choices for how long a window must stay unchanged before it counts as done, in seconds.
-    static let stillChoices = [20, 60, 300]
+    /// How long a watched window must stay unchanged, in whole seconds.
+    static let stillRange = 5...300
+    static let defaultStillSeconds = 15
+
+    static func validStillSeconds(_ seconds: Int) -> Int {
+        min(stillRange.upperBound, max(stillRange.lowerBound, seconds))
+    }
     /// Time limits offered for triggers that might never happen, in minutes.
     static let limits = [15, 30, 60, 120]
 
@@ -66,7 +71,7 @@ enum Trigger: Hashable, Identifiable {
     }
 
     static func stillLabel(_ seconds: Int) -> String {
-        seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min"
+        seconds.isMultiple(of: 60) ? "\(seconds / 60) min" : "\(seconds) s"
     }
 
     static func limitLabel(_ minutes: Int) -> String {

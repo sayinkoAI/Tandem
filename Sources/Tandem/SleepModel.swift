@@ -39,16 +39,44 @@ final class SleepModel {
         case asleep(until: Date, watching: String?)
         case waking
         case finished(String)
-        /// The message is in, but Skydive is holding it behind its usage-limit banner.
+        /// The usage banner can appear before or after submission.
         case paused
+        /// Skydive started working before we could paste. The note is still available.
+        case notePending
         case failed(String)
+    }
+
+    /// What mode Skydive should end up in after Tandem delivers a wake note.
+    /// Tandem always launches in Typing mode to deliver the note reliably first.
+    enum WakeMode: String, CaseIterable, Identifiable {
+        case text
+        case voice
+        case match
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .text: "Text"
+            case .voice: "Voice"
+            case .match: "Match Skydive"
+            }
+        }
+
+        nonisolated func startsVoice(wasVoice: Bool) -> Bool {
+            switch self {
+            case .text: false
+            case .voice: true
+            case .match: wasVoice
+            }
+        }
     }
 
     static let logFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Tandem.log")
 
     static let skydiveInstructions =
-        "When you expect to idle for more than 45 seconds, with nothing else to do while you wait, open Tandem from the menu bar (the parachute icon). Pause yourself there and set a wake with a note to yourself. This saves credits."
+        "If you expect to wait more than 30 seconds and have nothing else to do, open Tandem from the menu bar (the parachute icon). Pause yourself there and set a wake with a note to yourself. This saves credits."
 
     private let defaults: UserDefaults
     var stage: Stage = .idle
@@ -57,8 +85,14 @@ final class SleepModel {
     }
     /// Minutes before giving up on a trigger that might never happen.
     var limit = 30
-    /// Seconds a watched window must stay unchanged before it counts as done.
-    var stillSeconds = Trigger.stillChoices[0]
+    /// Seconds of stillness before waking or asking the optional finish check.
+    private(set) var stillSeconds: Int
+
+    func setStillSeconds(_ seconds: Int) {
+        guard !busy else { return }
+        stillSeconds = Trigger.validStillSeconds(seconds)
+        defaults.set(stillSeconds, forKey: "stillSeconds")
+    }
 
     /// What "finished" looks like, in the agent’s words. Empty means no finish check.
     var criterion = ""
@@ -118,12 +152,14 @@ final class SleepModel {
     }
 
     func lockSettings() {
+        let wasOpen = showsSettings
         authContext?.invalidate()
         authContext = nil
         authenticating = false
         showsSettings = false
         keyDraft = ""
         keyStatus = ""
+        if wasOpen { Task { await refresh() } }
     }
 
     func unlockSettings() async {
@@ -144,13 +180,21 @@ final class SleepModel {
                 // macOS puts "Tandem is trying to" in front of this.
                 localizedReason: "unlock settings")
             guard authContext === context, granted else { return }
-            // The Touch ID prompt takes the keyboard. Take it back, so that Settings
-            // locks as soon as the owner clicks another window.
+            // The Touch ID prompt takes activation. Take it back so scrolling and menus
+            // inside Settings stay active, while switching to another app still locks Settings.
             unlockedAt = Date()
-            panel?.makeKey()
+            NSApp.activate(ignoringOtherApps: true)
+            panel?.makeKeyAndOrderFront(nil)
             refreshLoginItem()
             refreshNotifyStatus()
+            refreshVoices()
             showsSettings = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, self.showsSettings, !self.pickingApps else { return }
+                NSApp.activate(ignoringOtherApps: true)
+                self.panel?.makeKeyAndOrderFront(nil)
+            }
         } catch {
             if authContext === context { toolStatus = "Settings locked. " + error.localizedDescription }
         }
@@ -222,11 +266,20 @@ final class SleepModel {
         }
     }
 
+    /// Cached voice list so Settings doesn't query speechsynthesisd on every SwiftUI render.
+    private(set) var availableVoices: [AVSpeechSynthesisVoice] = []
+
+    func refreshVoices() {
+        availableVoices = Self.voices
+    }
+
     /// The picked voice if it is still installed, or else the most natural one. With
     /// nothing better installed, that is the system's own default.
     var voice: AVSpeechSynthesisVoice? {
-        if let picked = AVSpeechSynthesisVoice(identifier: voiceID) { return picked }
-        let best = Self.voices.first
+        let list = availableVoices.isEmpty ? Self.voices : availableVoices
+        if !voiceID.isEmpty, let picked = list.first(where: { $0.identifier == voiceID }) { return picked }
+        if !voiceID.isEmpty, let picked = AVSpeechSynthesisVoice(identifier: voiceID) { return picked }
+        let best = list.first
         return best?.quality == .default ? AVSpeechSynthesisVoice(language: nil) : best
     }
 
@@ -263,9 +316,11 @@ final class SleepModel {
     /// The address of the decision service, such as https://example.com/v1/decisions.
     var endpoint: String {
         didSet {
+            guard endpoint != oldValue else { return }
             defaults.set(endpoint, forKey: "judgeEndpoint")
-            // A key is saved for one service. A new address has no key until one is saved for it.
-            loadKeyState()
+            // A key is saved for one service. Only query Keychain when the origin actually changes.
+            let oldOrigin = (try? Judge.endpoint(from: oldValue)).map(Judge.origin)
+            if origin != oldOrigin { loadKeyState() }
         }
     }
     /// The model to ask. Editable because each service names its models its own way.
@@ -316,7 +371,8 @@ final class SleepModel {
             stage = .failed("Delivery was interrupted. Check Skydive before using this note again.")
         case .retry:
             pending = (saved.bundle, saved.text)
-            stage = .failed("Tandem was interrupted before delivery. Retry to wake now, or forget this wake.")
+            let draft = directory == WakeStore.standardDirectory ? Skydive.existingDraft() : nil
+            stage = .failed(draft?.localizedDescription ?? "A previous note is still pending. Check Skydive before retrying.")
         case .watching(let watch):
             pending = (saved.bundle, saved.text)
             stage = .preparing
@@ -339,7 +395,7 @@ final class SleepModel {
             }
             try validateNotPrivate(.window(window))
             trigger = .window(window)
-            stillSeconds = watch.stillSeconds
+            stillSeconds = Trigger.validStillSeconds(watch.stillSeconds)
             let activity = Self.awakeOptions(for: trigger, keepAwake: keepAwake).map {
                 ProcessInfo.processInfo.beginActivity(options: $0, reason: "Resuming a Tandem window watch")
             }
@@ -398,6 +454,12 @@ final class SleepModel {
     /// failed wake can be retried instead of leaving Skydive closed.
     private var pending: (bundle: URL, text: String)?
     var canRetryWake: Bool { pending != nil }
+
+    var usagePauseMessage: String {
+        canRetryWake
+            ? "Skydive paused before the note was sent. Continue to try delivery."
+            : "Tandem sent the note. Skydive is paused at its usage limit."
+    }
     /// Quitting is refused only while Skydive is closed and Tandem is what will reopen it.
     var blocksQuit: Bool { busy || waitingForQuit || (canRetryWake && !skydiveOpen) }
     /// The answer to a finish check that is in flight.
@@ -458,6 +520,8 @@ final class SleepModel {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.stillSeconds = Trigger.validStillSeconds(
+            defaults.object(forKey: "stillSeconds") as? Int ?? Trigger.defaultStillSeconds)
         self.setupDone = defaults.bool(forKey: "setupDone")
         self.voiceID = defaults.string(forKey: "speechVoice") ?? ""
         self.endpoint = defaults.string(forKey: "judgeEndpoint") ?? ""
@@ -467,6 +531,7 @@ final class SleepModel {
         self.notifies = defaults.bool(forKey: "notifyOnWake")
         self.privateApps = defaults.dictionary(forKey: "privateApps") as? [String: String] ?? [:]
         self.continuePastPause = defaults.bool(forKey: "continuePastUsagePause")
+        self.wakeMode = WakeMode(rawValue: defaults.string(forKey: "wakeMode") ?? "") ?? .text
         let delegate = SpeechDelegate { [weak self] id in
             guard let self, self.activeUtteranceID == id else { return }
             self.activeUtteranceID = nil
@@ -559,12 +624,17 @@ final class SleepModel {
         didSet { defaults.set(continuePastPause, forKey: "continuePastUsagePause") }
     }
 
+    /// Whether to leave Skydive in Text or switch it to Voice after sending the wake note.
+    var wakeMode: WakeMode {
+        didSet { defaults.set(wakeMode.rawValue, forKey: "wakeMode") }
+    }
+
     private var wakeRequested = false
 
     var busy: Bool {
         switch stage {
         case .preparing, .quitting, .asleep, .waking: true
-        case .idle, .finished, .paused, .failed: false
+        case .idle, .finished, .paused, .notePending, .failed: false
         }
     }
 
@@ -575,6 +645,8 @@ final class SleepModel {
 
     /// Keep the window list current while the panel is idle.
     func refresh() async {
+        // Don't poll ScreenCaptureKit or re-verify Skydive's code signature while editing Settings.
+        guard !showsSettings else { return }
         refreshAccess()
         let screen = WindowWatcher.hasAccess
         if screen != hasScreenAccess { hasScreenAccess = screen }
@@ -813,8 +885,10 @@ final class SleepModel {
         switch stage {
         case .finished(let text): Notices.post("Skydive is awake", text)
         case .paused:
-            Notices.post("Skydive is paused", "It reached its usage limit. The message is waiting behind it.")
-        case .failed(let text): Notices.post("Tandem couldn’t wake Skydive", text)
+            Notices.post("Skydive is paused", usagePauseMessage)
+        case .notePending:
+            Notices.post("Skydive is already working", "Tandem kept the note without sending it. Check Skydive.")
+        case .failed(let text): Notices.post("Tandem needs attention", text)
         default: break
         }
     }
@@ -826,18 +900,21 @@ final class SleepModel {
             while Skydive.desktopUnavailable { try await Task.sleep(for: .seconds(1)) }
         }
         guard Skydive.canSendKeys else { throw TandemError("Tandem needs Accessibility access to send the note.") }
-        let reopened = try await Skydive.reopen(bundle) { note($0) }
-        skydiveOpen = true
-        note("Skydive reopened")
-        let sent: Skydive.DeliveryResult
         // While Tandem's panel holds the keyboard, Skydive's box can't take the cursor and
-        // Return goes nowhere. Step aside for the delivery, then come back without the keyboard.
+        // Return goes nowhere. Step aside before launch, then come back without the keyboard.
         let stepsAside = panel?.isKeyWindow == true
         if stepsAside {
             panel?.orderOut(nil)
             note("Tandem’s panel gave up the keyboard for the delivery")
         }
         defer { if stepsAside { panel?.orderFrontRegardless() } }
+        var typingLaunch = Skydive.prepareTypingLaunch { note($0) }
+        defer { typingLaunch?.restore() }
+        let wasVoiceBeforeSleep = typingLaunch?.wasVoice ?? (Skydive.savedInputMode() == Skydive.TypingLaunch.voiceValue)
+        let reopened = try await Skydive.reopen(bundle) { note($0) }
+        skydiveOpen = true
+        note("Skydive reopened")
+        let sent: Skydive.DeliveryResult
         var pasteStarted = false
         do {
             sent = try await Skydive.deliver(
@@ -847,6 +924,10 @@ final class SleepModel {
                     pasteStarted = true
                 }, evidence: { record($0) }
             ) { note($0) }
+        } catch is Skydive.AlreadyWorking {
+            note("Skydive is already working. The note was not pasted.")
+            stage = .notePending
+            return
         } catch is Skydive.WaitingForContinue {
             note("Waiting for Continue before pasting the note")
             stage = .paused
@@ -883,8 +964,25 @@ final class SleepModel {
         // The note has been used. The next sleep starts with empty boxes.
         message = ""
         criterion = ""
+        let wantsVoice = wakeMode.startsVoice(wasVoice: wasVoiceBeforeSleep)
+        func enableVoiceIfWanted() async -> Bool {
+            guard wantsVoice else { return false }
+            for _ in 0..<4 {
+                if Skydive.startVoice(pid: pid) {
+                    note("Started Voice in Skydive")
+                    return true
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            note("Couldn’t switch Skydive to Voice after sending")
+            return false
+        }
         guard paused else {
-            stage = .finished("Message sent. Check Skydive for the reply.")
+            let voiceStarted = await enableVoiceIfWanted()
+            stage = .finished(
+                voiceStarted
+                    ? "Message sent and Voice started. Check Skydive for the reply."
+                    : "Message sent. Check Skydive for the reply.")
             return
         }
         note("Skydive paused for its usage limit")
@@ -898,7 +996,12 @@ final class SleepModel {
             return
         }
         note("Pressed Continue in Skydive")
-        stage = .finished("Message sent. Tandem pressed Continue on Skydive’s usage pause.")
+        if wantsVoice { try? await Task.sleep(for: .milliseconds(500)) }
+        let voiceStarted = await enableVoiceIfWanted()
+        stage = .finished(
+            voiceStarted
+                ? "Message sent, continued, and Voice started."
+                : "Message sent. Tandem pressed Continue on Skydive’s usage pause.")
     }
 
     /// Wait for the trigger. The second value is the finish check’s view, for the wake note.
@@ -956,7 +1059,13 @@ final class SleepModel {
                             "It didn’t look finished, but the window hasn’t changed in the \(Int(Self.holdLimit / 60)) minutes since. Check."
                         )
                     }
-                    guard stillFor >= needed else { break }
+                    guard stillFor >= needed else {
+                        // Take a final sample at the threshold, including odd durations like 15 s.
+                        if !waitingForChange {
+                            next = min(next, Date().addingTimeInterval(needed - stillFor))
+                        }
+                        break
+                    }
                     guard let judge else { return (.met, nil) }
                     guard asked < Self.maxChecks else {
                         return (

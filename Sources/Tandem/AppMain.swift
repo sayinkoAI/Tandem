@@ -10,17 +10,6 @@ final class TandemMain: NSObject, NSApplicationDelegate {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        if CommandLine.arguments.contains("--probe-skydive") {
-            Task { @MainActor in
-                let report = await Skydive.probeFocus()
-                let file = FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent("Library/Logs/Tandem-probe.log")
-                try? (report + "\n").write(to: file, atomically: true, encoding: .utf8)
-                exit(0)
-            }
-            app.run()
-            return
-        }
         let delegate = TandemMain()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
@@ -92,6 +81,10 @@ final class TandemMain: NSObject, NSApplicationDelegate {
             tint = .systemRed
             symbol = "pause.fill"
             help = "Skydive is paused at its usage limit"
+        case .notePending:
+            tint = .systemOrange
+            symbol = "note.text"
+            help = "Skydive started working before Tandem sent the note"
         case .failed:
             tint = .systemRed
             symbol = "exclamationmark.triangle.fill"

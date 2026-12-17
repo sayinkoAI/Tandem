@@ -169,7 +169,70 @@ enum Skydive {
         }
     }
 
-    /// Paste the message into Skydive’s empty composer and submit it. Every step
+    /// Temporarily switches Skydive's launch input mode to Typing (`"text"`) before
+    /// reopening a closed Skydive, then restores the previous preference when done.
+    /// Launching in Voice mode opens a non-key overlay that ignores synthetic Return.
+    struct TypingLaunch {
+        nonisolated static let preferenceKey = "skydive.launcherInput"
+        nonisolated static let typingValue = "text"
+        nonisolated static let voiceValue = "voice"
+
+        private let previous: String?
+        private let read: () -> String?
+        private let write: (String?) -> Void
+        private var restored = false
+
+        nonisolated var wasVoice: Bool { previous == Self.voiceValue }
+
+        nonisolated static func prepare(
+            read: @escaping () -> String?,
+            write: @escaping (String?) -> Void
+        ) -> TypingLaunch? {
+            let current = read()
+            guard current != typingValue else { return nil }
+            write(typingValue)
+            return TypingLaunch(previous: current, read: read, write: write)
+        }
+
+        nonisolated mutating func restore() {
+            guard !restored else { return }
+            restored = true
+            // Only restore if Skydive or the user didn't change the mode in the meantime.
+            guard read() == Self.typingValue else { return }
+            write(previous)
+        }
+    }
+
+    static func savedInputMode() -> String? {
+        let appID = SignedProcess.skydive.rawValue as CFString
+        let key = TypingLaunch.preferenceKey as CFString
+        CFPreferencesAppSynchronize(appID)
+        return CFPreferencesCopyAppValue(key, appID) as? String
+    }
+
+    /// Ensure a fresh Skydive launch opens in Typing mode ("Control computer"),
+    /// restoring the user's previous preference (such as "voice") once delivery finishes.
+    static func prepareTypingLaunch(note: (String) -> Void) -> TypingLaunch? {
+        guard runningCopies().isEmpty else { return nil }
+        let appID = SignedProcess.skydive.rawValue as CFString
+        let key = TypingLaunch.preferenceKey as CFString
+        let launch = TypingLaunch.prepare(
+            read: {
+                CFPreferencesAppSynchronize(appID)
+                return CFPreferencesCopyAppValue(key, appID) as? String
+            },
+            write: { value in
+                CFPreferencesSetAppValue(key, value as CFString?, appID)
+                CFPreferencesAppSynchronize(appID)
+            }
+        )
+        if launch != nil {
+            note("Temporarily switched Skydive launch mode to Typing for delivery")
+        }
+        return launch
+    }
+
+    /// Paste the message into Skydive’s focused, empty composer and submit it. Every step
     /// is reported through `note` so a failed live run says where it stopped.
     static func deliver(
         _ message: String, to app: NSRunningApplication, mayContinue: Bool = false,
@@ -182,26 +245,43 @@ enum Skydive {
         // Leave the paused launcher untouched until the owner permits Continue.
         var continued = false
         var attempts = 0
+        var previousMode: String?
         var ready: AXUIElement?
         for _ in 0..<80 {
             guard !app.isTerminated else { throw TandemError("Skydive exited before the message was sent.") }
             if desktopUnavailable { throw TandemError("Mac locked before paste. Retry after unlocking.") }
             let roots = windows(pid: pid)
-            if let field = try findComposer(in: roots, attribute: { attribute($0, $1) }) {
-                if findUsagePause(in: roots, attribute: { attribute($0, $1) }) != nil {
-                    guard mayContinue else { throw WaitingForContinue() }
-                    if !continued, try continuePastUsagePause(pid: pid) {
-                        continued = true
-                        attempts = 0
-                        note("Pressed Continue before focusing the composer")
-                        try await Task.sleep(for: .milliseconds(800))
-                    }
-                } else if app.isActive, isFocused(field, pid: pid) {
+            let candidate = try findComposer(in: roots, rejectDraft: true, attribute: { attribute($0, $1) })
+            if findUsagePause(in: roots, attribute: { attribute($0, $1) }) != nil {
+                guard mayContinue else {
+                    note("Usage pause before delivery. Waiting for manual Continue.")
+                    throw WaitingForContinue()
+                }
+                if !continued, try continuePastUsagePause(pid: pid) {
+                    continued = true
+                    attempts = 0
+                    previousMode = nil
+                    note("Pressed Continue before focusing the composer")
+                    try await Task.sleep(for: .milliseconds(800))
+                    continue
+                }
+                try await Task.sleep(for: .milliseconds(250))
+                continue
+            }
+            if let field = candidate {
+                let mode = attribute(field, kAXPlaceholderValueAttribute) as? String
+                if mode != previousMode {
+                    attempts = 0
+                    previousMode = mode
+                    note(mode == "Talk or type" ? "Found the Talk or type editor" : "Found the Control computer editor")
+                }
+                if app.isActive, isFocused(field, pid: pid) {
                     ready = field
                     break
                 } else {
                     if WakeRetry.shouldActivate(at: attempts), !app.isActive {
                         if attempts > 0 { note("Requesting Skydive focus again") }
+                        if NSApp.isActive { NSApp.yieldActivation(to: app) }
                         _ = app.activate()
                     }
                     // A frontmost app can still have no key window. Target the
@@ -213,13 +293,13 @@ enum Skydive {
                     }
                     if attempts < 8 {
                         AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                        AXUIElementSetAttributeValue(
+                            AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString, field)
                     }
                     attempts += 1
-                    if attempts == 12, app.isActive, !isFocused(field, pid: pid), await click(field) {
-                        note("Clicked the verified Skydive editor to request focus")
-                    }
-                    if attempts == 6, app.isActive {
-                        // Repeating activate on an active app doesn't generate a new activation.
+                    if attempts == 6, mode == placeholder, app.isActive {
+                        // Leaving the voice launcher collapses it and removes its text area.
+                        // Only cycle activation for the keyboard-only launcher.
                         note("Reactivating Skydive to restore keyboard focus")
                         NSApp.activate()
                         try await Task.sleep(for: .milliseconds(250))
@@ -233,7 +313,15 @@ enum Skydive {
             try await Task.sleep(for: .milliseconds(250))
         }
         guard let field = ready, !desktopUnavailable else {
-            throw TandemError("No focused, empty Skydive composer appeared. Nothing was pasted. \(describe(pid: pid))")
+            if desktopUnavailable { throw TandemError("Mac locked before paste. Retry after unlocking.") }
+            if let _ = try composer(pid: pid, rejectDraft: true) {
+                throw TandemError(
+                    "Tandem found Skydive’s text box but it didn’t take keyboard focus. Switch Skydive to Typing mode (⌘D) or click inside it, then choose Retry wake."
+                )
+            }
+            throw TandemError(
+                "Skydive didn’t show an empty Typing-mode box. Nothing was pasted. Switch Skydive to Typing mode (⌘D), then choose Retry wake. \(describe(pid: pid))"
+            )
         }
         note("Found the focused, empty composer")
         let expected = message.utf16.count
@@ -261,10 +349,16 @@ enum Skydive {
             }
             return attribute(target, kAXNumberOfCharactersAttribute) as? Int
         }
+        func readyToPaste() throws -> Bool {
+            guard let empty = try composer(pid: pid, rejectDraft: true), CFEqual(empty, field) else { return false }
+            guard !app.isTerminated, app.isActive, !desktopUnavailable, SignedProcess.skydive.matches(pid: pid)
+            else { return false }
+            return isFocused(field, pid: pid)
+        }
+        guard try readyToPaste() else { throw TandemError("The Skydive editor changed. Nothing was pasted.") }
         try beforePaste()
-        guard app.isActive, isFocused(field, pid: pid), !desktopUnavailable,
-            let empty = try? composer(pid: pid), CFEqual(empty, field)
-        else { return .unconfirmed }
+        // Saving the recovery record can take time. Recheck before writing anything.
+        guard (try? readyToPaste()) == true else { return .unconfirmed }
         let pasted = try await paste(into: field)
         guard pasted == expected else {
             throw TandemError(
@@ -296,12 +390,20 @@ enum Skydive {
         let roots = windows(pid: pid)
         guard !desktopUnavailable, !app.isTerminated, app.isActive,
             let current = try? findComposer(in: roots, characters: expected, attribute: { attribute($0, $1) }),
-            CFEqual(current, field), isFocused(current, pid: pid),
+            CFEqual(current, field),
             findUsagePause(in: roots, attribute: { attribute($0, $1) }) == nil
         else {
             note("Skydive changed after paste. Skipped Return.")
             return .unconfirmed
         }
+        guard isFocused(current, pid: pid) else {
+            note("The draft is in Skydive, but its editor has no keyboard focus. Skipped Return.")
+            throw TandemError(
+                "Skydive is open. Tandem filled the box but didn’t send the note. Check the draft before pressing Return."
+            )
+        }
+        guard !desktopUnavailable, app.isActive, !app.isTerminated, SignedProcess.skydive.matches(pid: pid)
+        else { return .unconfirmed }
         let delivery: Delivery
         if offersConfirm(current), AXUIElementPerformAction(current, kAXConfirmAction as CFString) == .success {
             delivery = .fieldReturn
@@ -314,7 +416,8 @@ enum Skydive {
         var confirmation = ClearConfirmation()
         for _ in 0..<16 {
             try await Task.sleep(for: .milliseconds(250))
-            let live = try? composer(pid: pid)
+            // A Working indicator is normal *after* Return. Still require the same empty field.
+            let live = try? composer(pid: pid, requireIdle: false)
             if confirmation.observe(sameEditorEmpty: live.map { CFEqual($0, current) } == true) {
                 note("Composer cleared after sending")
                 return .confirmed(delivery)
@@ -334,11 +437,31 @@ enum Skydive {
     }
 
     struct WaitingForContinue: Error {}
+    struct AlreadyWorking: Error {}
+
+    struct ExistingDraft: LocalizedError, Equatable {
+        let count: Int
+        var errorDescription: String? {
+            let length = count == 1 ? "1 character" : "\(count) characters"
+            return "Skydive’s box already contains \(length). Nothing was pasted. Save or clear the draft, then choose Retry wake."
+        }
+    }
+
+    /// Explain a recovered wake without sending input or reading the draft.
+    static func existingDraft() -> ExistingDraft? {
+        guard !desktopUnavailable, AXIsProcessTrusted(), let app = try? running() else { return nil }
+        do {
+            _ = try findComposer(in: windows(pid: app.processIdentifier), rejectDraft: true) { attribute($0, $1) }
+        } catch let draft as ExistingDraft { return draft }
+        catch { return nil }
+        return nil
+    }
 
     /// The unique enabled Skydive field with the expected character count. A sheet,
     /// a modal window or a second candidate is an error, not a guess.
     nonisolated static func findComposer<Node>(
-        in roots: [Node], characters: Int = 0, attribute: (Node, String) -> Any?
+        in roots: [Node], characters: Int = 0, requireIdle: Bool = true, rejectDraft: Bool = false,
+        attribute: (Node, String) -> Any?
     ) throws -> Node?
     {
         var remaining = roots
@@ -348,6 +471,13 @@ enum Skydive {
             budget -= 1
             let role = attribute(node, kAXRoleAttribute) as? String
             let subrole = attribute(node, kAXSubroleAttribute) as? String
+            // The voice launcher can already be acting on the visible note after Continue.
+            // An empty "Talk or type" field alone is not permission to interrupt it.
+            if requireIdle, role == kAXUnknownRole || role == kAXProgressIndicatorRole,
+                attribute(node, kAXDescriptionAttribute) as? String == "Working"
+            {
+                throw AlreadyWorking()
+            }
             // Floating panels report a dialog subrole, so only a sheet or a modal window counts.
             if role == kAXSheetRole
                 || (role == kAXWindowRole && attribute(node, kAXModalAttribute) as? Bool == true)
@@ -356,13 +486,10 @@ enum Skydive {
             }
             if role == kAXTextFieldRole || role == kAXTextAreaRole {
                 let hint = attribute(node, kAXPlaceholderValueAttribute) as? String
-                let talkOrType = hint == "Talk or type" && role == kAXTextAreaRole
-                    && attribute(node, kAXDescriptionAttribute) as? String == "Instructions"
-                guard hint == placeholder || talkOrType,
+                guard hint == placeholder || isLauncherEditor(node, attribute: attribute),
                     subrole != kAXSecureTextFieldSubrole,
                     // Skydive’s composer reports no enabled state at all, so only an explicit “disabled” rules it out.
-                    attribute(node, kAXEnabledAttribute) as? Bool != false,
-                    attribute(node, kAXNumberOfCharactersAttribute) as? Int == characters
+                    attribute(node, kAXEnabledAttribute) as? Bool != false
                 else { continue }
                 guard match == nil else {
                     throw TandemError("Skydive shows more than one matching composer, so no message was sent.")
@@ -372,7 +499,12 @@ enum Skydive {
                 remaining.append(contentsOf: children)
             }
         }
-        return match
+        guard remaining.isEmpty else { throw TandemError("Couldn’t inspect all of Skydive’s controls.") }
+        // Count all eligible editors before checking for the expected draft.
+        // A second editor may still contain text during a mode change.
+        guard let match, let count = attribute(match, kAXNumberOfCharactersAttribute) as? Int else { return nil }
+        if rejectDraft, count > 0 { throw ExistingDraft(count: count) }
+        return count == characters ? match : nil
     }
 
     /// The Continue button of Skydive’s usage-pause banner: a “Usage” label and a
@@ -413,8 +545,68 @@ enum Skydive {
         return true
     }
 
-    private static func composer(pid: pid_t) throws -> AXUIElement? {
-        try findComposer(in: windows(pid: pid)) { attribute($0, $1) }
+    /// The "Speak to Skydive" button shown beside the Typing-mode composer. Returns nil
+    /// if Voice is already active (microphone mute/unmute controls are present).
+    nonisolated static func findSpeakButton<Node>(in roots: [Node], attribute: (Node, String) -> Any?) -> Node? {
+        var remaining = roots
+        var budget = 4000
+        var button: Node?
+        while let node = remaining.popLast(), budget > 0 {
+            budget -= 1
+            let role = attribute(node, kAXRoleAttribute) as? String
+            if role == kAXButtonRole {
+                let desc = attribute(node, kAXDescriptionAttribute) as? String
+                if desc == "Mute microphone" || desc == "Unmute microphone" { return nil }
+                if desc == "Speak to Skydive", attribute(node, kAXEnabledAttribute) as? Bool != false {
+                    guard button == nil else { return nil }
+                    button = node
+                }
+            } else if let children = attribute(node, kAXChildrenAttribute) as? [Node] {
+                remaining.append(contentsOf: children)
+            }
+        }
+        return remaining.isEmpty ? button : nil
+    }
+
+    /// The enabled "Start Voice" item in Skydive's menu bar, used if the launcher button isn't shown.
+    nonisolated static func findStartVoiceMenuItem<Node>(in menuBar: Node, attribute: (Node, String) -> Any?) -> Node? {
+        var remaining = [menuBar]
+        var budget = 500
+        while let node = remaining.popLast(), budget > 0 {
+            budget -= 1
+            if attribute(node, kAXRoleAttribute) as? String == kAXMenuItemRole,
+                attribute(node, kAXTitleAttribute) as? String == "Start Voice",
+                attribute(node, kAXEnabledAttribute) as? Bool == true
+            {
+                return node
+            }
+            if let children = attribute(node, kAXChildrenAttribute) as? [Node] {
+                remaining.append(contentsOf: children)
+            }
+        }
+        return nil
+    }
+
+    /// Switch an already-open Skydive into Voice mode after the wake note has been sent.
+    static func startVoice(pid: pid_t) -> Bool {
+        if let button = findSpeakButton(in: windows(pid: pid), attribute: { attribute($0, $1) }),
+            AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+        {
+            return true
+        }
+        if let menuBar = element(attribute(AXUIElementCreateApplication(pid), kAXMenuBarAttribute)),
+            let item = findStartVoiceMenuItem(in: menuBar, attribute: { attribute($0, $1) }),
+            AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+        {
+            return true
+        }
+        return false
+    }
+
+    private static func composer(pid: pid_t, requireIdle: Bool = true, rejectDraft: Bool = false) throws -> AXUIElement? {
+        let roots = windows(pid: pid)
+        if requireIdle, findUsagePause(in: roots, attribute: { attribute($0, $1) }) != nil { return nil }
+        return try findComposer(in: roots, requireIdle: requireIdle, rejectDraft: rejectDraft) { attribute($0, $1) }
     }
 
     private static func windows(pid: pid_t) -> [AXUIElement] {
@@ -494,41 +686,21 @@ enum Skydive {
             + lines.joined(separator: "\n")
     }
 
+    private nonisolated static func isLauncherEditor<Node>(
+        _ field: Node, attribute: (Node, String) -> Any?
+    ) -> Bool {
+        let hint = attribute(field, kAXPlaceholderValueAttribute) as? String
+        return (hint == placeholder || hint == "Talk or type")
+            && attribute(field, kAXRoleAttribute) as? String == kAXTextAreaRole
+            && attribute(field, kAXDescriptionAttribute) as? String == "Instructions"
+    }
+
     private static func isFocused(_ field: AXUIElement, pid: pid_t) -> Bool {
         guard
             let focused = element(
                 attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute))
         else { return (attribute(field, kAXFocusedAttribute) as? Bool) == true }
         return CFEqual(focused, field)
-    }
-
-    /// Click the middle of an element, then put the pointer back where it was.
-    private static func click(_ field: AXUIElement) async -> Bool {
-        var origin = CGPoint.zero
-        var size = CGSize.zero
-        guard let position = attribute(field, kAXPositionAttribute),
-            let extent = attribute(field, kAXSizeAttribute),
-            CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(extent) == AXValueGetTypeID(),
-            AXValueGetValue(position as! AXValue, .cgPoint, &origin),
-            AXValueGetValue(extent as! AXValue, .cgSize, &size), size.width > 4, size.height > 4
-        else { return false }
-        let middle = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
-        // Never click through another app, a sheet or a changed layout.
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
-            Float(middle.x), Float(middle.y), &hit) == .success, let hit, CFEqual(hit, field)
-        else { return false }
-        let before = CGEvent(source: nil)?.location
-        // Move there first and hold briefly: a press and release in the same instant is ignored.
-        for (type, pause) in [(CGEventType.mouseMoved, 60), (.leftMouseDown, 80), (.leftMouseUp, 120)] {
-            guard let event = CGEvent(mouseEventSource: nil, mouseType: type,
-                mouseCursorPosition: middle, mouseButton: .left) else { return false }
-            if type != .mouseMoved { event.setIntegerValueField(.mouseEventClickState, value: 1) }
-            event.post(tap: .cghidEventTap)
-            try? await Task.sleep(for: .milliseconds(pause))
-        }
-        if let before { CGWarpMouseCursorPosition(before) }
-        return true
     }
 
     private static func offersConfirm(_ field: AXUIElement) -> Bool {
@@ -555,70 +727,5 @@ enum Skydive {
         down.flags = flags
         up.flags = flags
         return [down, up]
-    }
-
-    /// Diagnostic: try each way of putting the cursor in Skydive's composer and report
-    /// what Skydive says after each. Sends nothing and types nothing.
-    static func probeFocus() async -> String {
-        guard let app = runningCopies().first else { return "Skydive is not running" }
-        let pid = app.processIdentifier
-        let root = AXUIElementCreateApplication(pid)
-        var out: [String] = []
-        func find() -> (window: AXUIElement, field: AXUIElement)? {
-            for window in windows(pid: pid) {
-                var stack = [window]
-                while let node = stack.popLast() {
-                    if attribute(node, kAXRoleAttribute) as? String == kAXTextAreaRole { return (window, node) }
-                    stack.append(contentsOf: attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? [])
-                }
-            }
-            return nil
-        }
-        guard let (window, field) = find() else { return "No text area found. " + snapshot(pid: pid) }
-        func names(_ node: AXUIElement) -> String {
-            var list: CFArray?
-            AXUIElementCopyAttributeNames(node, &list)
-            return ((list as? [String]) ?? []).map { name in
-                var settable: DarwinBoolean = false
-                AXUIElementIsAttributeSettable(node, name as CFString, &settable)
-                return String(name.dropFirst(2)) + (settable.boolValue ? "*" : "")
-            }.joined(separator: " ")
-        }
-        func state(_ label: String) {
-            let focused = element(attribute(root, kAXFocusedUIElementAttribute))
-            let what = focused.map {
-                "\(attribute($0, kAXRoleAttribute) as? String ?? "?")/\(attribute($0, kAXDescriptionAttribute) as? String ?? "")"
-            } ?? "none"
-            let key = element(attribute(root, kAXFocusedWindowAttribute))
-                .map { attribute($0, kAXTitleAttribute) as? String ?? "untitled" } ?? "none"
-            let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
-            out.append(
-                "\(label): front app \(front), Skydive active \(app.isActive), focused element \(what), focused window \(key), window main \(attribute(window, kAXMainAttribute) as? Bool ?? false) focused \(attribute(window, kAXFocusedAttribute) as? Bool ?? false), field focused \(attribute(field, kAXFocusedAttribute) as? Bool ?? false), characters \(attribute(field, kAXNumberOfCharactersAttribute) as? Int ?? -1)"
-            )
-        }
-        func pause() async { try? await Task.sleep(for: .milliseconds(500)) }
-        out.append("App attributes (* settable): " + names(root))
-        out.append("Window attributes: " + names(window))
-        out.append("Field attributes: " + names(field))
-        out.append("Field position \(String(describing: attribute(field, kAXPositionAttribute))), pointer \(String(describing: CGEvent(source: nil)?.location))")
-        state("Start")
-        out.append("activate \(app.activate())"); await pause(); state("After activate")
-        out.append("activate all \(app.activate(options: [.activateAllWindows]))"); await pause(); state("After activate all")
-        out.append("frontmost \(AXUIElementSetAttributeValue(root, kAXFrontmostAttribute as CFString, kCFBooleanTrue).rawValue)")
-        await pause(); state("After frontmost")
-        out.append("raise \(AXUIElementPerformAction(window, kAXRaiseAction as CFString).rawValue)"); await pause(); state("After raise")
-        out.append("window main \(AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue).rawValue)")
-        await pause(); state("After window main")
-        out.append("window focused \(AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue).rawValue)")
-        await pause(); state("After window focused")
-        out.append("app focused window \(AXUIElementSetAttributeValue(root, kAXFocusedWindowAttribute as CFString, window).rawValue)")
-        await pause(); state("After app focused window")
-        out.append("field focused \(AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue).rawValue)")
-        await pause(); state("After field focused")
-        out.append("app focused element \(AXUIElementSetAttributeValue(root, kAXFocusedUIElementAttribute as CFString, field).rawValue)")
-        await pause(); state("After app focused element")
-        out.append("field press \(AXUIElementPerformAction(field, kAXPressAction as CFString).rawValue)"); await pause(); state("After field press")
-        out.append("click \(await click(field))"); await pause(); state("After click")
-        return out.joined(separator: "\n")
     }
 }

@@ -78,11 +78,21 @@ import Testing
         #expect(model.stillSeconds == 300)
         model.setStillSeconds(77)
         #expect(Trigger.stillLabel(model.stillSeconds) == "77 s")
+        #expect(model.stillSecondsDraft == "77")
+        model.stillSecondsDraft = " 120 "
+        model.commitStillSecondsDraft()
+        #expect(model.stillSeconds == 120 && model.stillSecondsDraft == "120")
+        model.stillSecondsDraft = "999"
+        model.commitStillSecondsDraft()
+        #expect(model.stillSeconds == 300 && model.stillSecondsDraft == "300")
+        model.stillSecondsDraft = "abc"
+        model.commitStillSecondsDraft()
+        #expect(model.stillSeconds == 300 && model.stillSecondsDraft == "300")
         model.selectWindow(WindowRef(id: 1, app: "Rex", title: "tests"))
         model.stage = .asleep(until: .now, watching: "Rex")
         model.setStillSeconds(15)
-        #expect(model.stillSeconds == 77)
-        #expect(SleepModel(defaults: defaults).stillSeconds == 77)
+        #expect(model.stillSeconds == 300)
+        #expect(SleepModel(defaults: defaults).stillSeconds == 300)
     }
 
     @Test func anAlreadyWorkingAgentKeepsTheNoteUntilDismissal() {

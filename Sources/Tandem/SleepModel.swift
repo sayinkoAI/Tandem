@@ -76,7 +76,7 @@ final class SleepModel {
         .appendingPathComponent("Library/Logs/Tandem.log")
 
     static let skydiveInstructions =
-        "If you expect to wait more than 30 seconds and have nothing else to do, open Tandem from the menu bar (the parachute icon). Pause yourself there and set a wake with a note to yourself. This saves credits."
+        "If you expect to wait more than 30 seconds and have nothing else to do, open Tandem from the menu bar (the parachute icon). Pause yourself there and set a wake with a note to yourself. This saves credits. When you aren’t using Tandem, hide its panel (click −) so it stays out of the way."
 
     private let defaults: UserDefaults
     var stage: Stage = .idle
@@ -87,11 +87,23 @@ final class SleepModel {
     var limit = 30
     /// Seconds of stillness before waking or asking the optional finish check.
     private(set) var stillSeconds: Int
+    /// Editable text for typing an exact stillness duration without clamping mid-keystroke.
+    var stillSecondsDraft: String
 
     func setStillSeconds(_ seconds: Int) {
         guard !busy else { return }
         stillSeconds = Trigger.validStillSeconds(seconds)
+        stillSecondsDraft = String(stillSeconds)
         defaults.set(stillSeconds, forKey: "stillSeconds")
+    }
+
+    func commitStillSecondsDraft() {
+        let trimmed = stillSecondsDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Int(trimmed) {
+            setStillSeconds(parsed)
+        } else {
+            stillSecondsDraft = String(stillSeconds)
+        }
     }
 
     /// What "finished" looks like, in the agent’s words. Empty means no finish check.
@@ -396,6 +408,7 @@ final class SleepModel {
             try validateNotPrivate(.window(window))
             trigger = .window(window)
             stillSeconds = Trigger.validStillSeconds(watch.stillSeconds)
+            stillSecondsDraft = String(stillSeconds)
             let activity = Self.awakeOptions(for: trigger, keepAwake: keepAwake).map {
                 ProcessInfo.processInfo.beginActivity(options: $0, reason: "Resuming a Tandem window watch")
             }
@@ -520,8 +533,10 @@ final class SleepModel {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.stillSeconds = Trigger.validStillSeconds(
+        let initialStill = Trigger.validStillSeconds(
             defaults.object(forKey: "stillSeconds") as? Int ?? Trigger.defaultStillSeconds)
+        self.stillSeconds = initialStill
+        self.stillSecondsDraft = String(initialStill)
         self.setupDone = defaults.bool(forKey: "setupDone")
         self.voiceID = defaults.string(forKey: "speechVoice") ?? ""
         self.endpoint = defaults.string(forKey: "judgeEndpoint") ?? ""
@@ -738,6 +753,7 @@ final class SleepModel {
     func wakeNow() { wakeRequested = true }
 
     func sleep() {
+        commitStillSecondsDraft()
         guard canSleep else { return }
         guard wakeStore != nil else {
             fail(TandemError("Wake storage is unavailable. Relaunch Tandem before pausing."))

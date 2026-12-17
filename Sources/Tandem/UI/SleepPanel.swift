@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SleepPanel: View {
-    private enum Field: Hashable { case note, speech }
+    private enum Field: Hashable { case note, speech, stillSeconds }
 
     /// One size for every screen, set by the tallest: a watched window with the finish check filled in.
     static let size = CGSize(width: 422, height: 720)
@@ -711,13 +711,31 @@ struct SleepPanel: View {
             ) { Text(title) }
             .labelsHidden()
             .accessibilityValue("\(model.stillSeconds) seconds")
-            Text(Trigger.stillLabel(model.stillSeconds)).font(.mono(12)).foregroundStyle(Color.lume)
-                .frame(width: 42, alignment: .trailing)
+            HStack(spacing: 2) {
+                TextField(title, text: $model.stillSecondsDraft, prompt: Text(""))
+                    .focused($focusedField, equals: .stillSeconds)
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.trailing)
+                    .font(.mono(12))
+                    .foregroundStyle(Color.lume)
+                    .frame(width: 30)
+                    .onSubmit { model.commitStillSecondsDraft() }
+                    .onChange(of: focusedField) { oldValue, newValue in
+                        if oldValue == .stillSeconds && newValue != .stillSeconds {
+                            model.commitStillSecondsDraft()
+                        }
+                    }
+                    .accessibilityLabel("\(title) in seconds")
+                Text("s").font(.mono(12)).foregroundStyle(Color.lume.opacity(0.8))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .entryField()
             Stepper(title, value: seconds, in: range).labelsHidden()
                 .accessibilityValue("\(model.stillSeconds) seconds")
         }
-        .frame(height: 26)
-        .help("Choose 5 seconds to 5 minutes. Use the arrows to adjust by one second.")
+        .frame(height: 28)
+        .help("Choose 5 to 300 seconds. Drag the slider, type a number, or use the arrows.")
     }
 
     private func optionRow(

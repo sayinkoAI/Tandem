@@ -71,7 +71,7 @@ enum Trigger: Hashable, Identifiable {
     }
 
     static func stillLabel(_ seconds: Int) -> String {
-        seconds.isMultiple(of: 60) ? "\(seconds / 60) min" : "\(seconds) s"
+        "\(seconds) s"
     }
 
     static func limitLabel(_ minutes: Int) -> String {

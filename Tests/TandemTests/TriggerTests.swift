@@ -34,7 +34,7 @@ import Testing
         #expect(changed.add(frame(5), at: start.addingTimeInterval(26)) == 6)
         // The 20 quiet seconds before that change are kept as evidence for tuning.
         #expect(changed.longestGap == 20)
-        #expect(Trigger.stillLabel(20) == "20 s" && Trigger.stillLabel(300) == "5 min")
+        #expect(Trigger.stillLabel(20) == "20 s" && Trigger.stillLabel(60) == "60 s" && Trigger.stillLabel(300) == "300 s")
     }
 
     @Test func theWindowListPutsTheFrontWindowFirstAndDropsUntitledHelpers() {

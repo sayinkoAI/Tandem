@@ -76,7 +76,7 @@ final class SleepModel {
         .appendingPathComponent("Library/Logs/Tandem.log")
 
     static let skydiveInstructions =
-        "If you expect to wait more than 30 seconds and have nothing else to do, open Tandem from the menu bar (the parachute icon). Pause yourself there and set a wake with a note to yourself. This saves credits. When you aren’t using Tandem, hide its panel (click −) so it stays out of the way."
+        "If you expect to wait >30s with nothing else to do, open Tandem (menu bar parachute icon), set a wake + note to yourself, and pause. Never open Settings. Hide Tandem (−) when not using it."
 
     private let defaults: UserDefaults
     var stage: Stage = .idle

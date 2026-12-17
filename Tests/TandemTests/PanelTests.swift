@@ -20,7 +20,8 @@ import Testing
     @Test func instructionsUseThirtySecondsRegardlessOfWindowSettings() {
         let (model, _) = makeModel()
         model.setStillSeconds(90)
-        #expect(SleepModel.skydiveInstructions.contains("more than 30 seconds"))
+        #expect(SleepModel.skydiveInstructions.contains(">30s"))
+        #expect(SleepModel.skydiveInstructions.contains("Never open Settings"))
         #expect(model.stillSeconds == 90)
     }
 

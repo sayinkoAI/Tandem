@@ -13,6 +13,8 @@ class Tandem < Formula
   depends_on macos: :sonoma
 
   def install
+    # Some ZIP extractors leave AppleDouble metadata inside the signed bundle.
+    Dir.glob("**/._*").each { |path| File.delete(path) if File.file?(path) }
     # Homebrew steps inside a zip's only top folder, so the app's contents may be here directly.
     if File.directory?("Contents")
       (prefix/"Tandem.app").install "Contents"
@@ -39,5 +41,6 @@ class Tandem < Formula
 
   test do
     assert_path_exists prefix/"Tandem.app/Contents/MacOS/Tandem"
+    system "/usr/bin/codesign", "--verify", "--strict", "--all-architectures", prefix/"Tandem.app"
   end
 end

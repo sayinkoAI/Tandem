@@ -33,6 +33,6 @@ install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
 install -m 644 Resources/Fonts/* "$app/Contents/Resources/Fonts/"
 
 sign_tandem "$app"
-ditto -c -k --keepParent "$app" "$zip"
+ditto -c -k --norsrc --keepParent "$app" "$zip"
 printf 'Built    %s\nVersion  %s\nsha256   %s\nSigned   %s\n' "$zip" "$version" \
     "$(shasum -a 256 "$zip" | cut -d' ' -f1)" "$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')"

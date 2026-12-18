@@ -66,7 +66,7 @@ A quiet window might still be mid-step—or an animated page or live stream migh
 
 </td>
 <td width="50%">
-  <a href="docs/assets/ai-finish-check.webp"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/ai-finish-check.png" /><img src="docs/assets/ai-finish-check.webp" alt="Tandem’s AI finish check enabled with the condition ‘the test summary has printed’" width="100%" /></picture></a>
+  <a href="docs/assets/openrouter-check.webp"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/openrouter-check.png" /><img src="docs/assets/openrouter-check.webp" alt="Tandem’s AI finish check enabled with the condition ‘the test summary has printed’" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>

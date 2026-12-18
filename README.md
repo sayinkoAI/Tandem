@@ -66,7 +66,7 @@ A quiet window might still be mid-step—or an animated page or live stream migh
 
 </td>
 <td width="50%">
-  <a href="docs/assets/check.png"><img src="docs/assets/check.png" alt="Tandem’s AI finish check enabled with the condition ‘the test summary has printed’" width="100%" /></a>
+  <a href="docs/assets/check.webp"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/check.png" /><img src="docs/assets/check.webp" alt="Tandem’s AI finish check enabled with the condition ‘the test summary has printed’" width="100%" /></picture></a>
 </td>
 </tr>
 <tr>

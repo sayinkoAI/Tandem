@@ -72,6 +72,28 @@ final class SleepModel {
         }
     }
 
+    /// When the optional AI finish check asks the decision model.
+    enum CheckSchedule: String, CaseIterable, Identifiable {
+        case whenStill
+        case periodic
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .whenStill: "When still"
+            case .periodic: "Check periodically"
+            }
+        }
+
+        nonisolated func pollInterval(seconds: Int) -> TimeInterval? {
+            switch self {
+            case .whenStill: nil
+            case .periodic: TimeInterval(Trigger.validPollSeconds(seconds))
+            }
+        }
+    }
+
     static let logFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/Tandem.log")
 
@@ -81,7 +103,12 @@ final class SleepModel {
     private let defaults: UserDefaults
     var stage: Stage = .idle
     var trigger = Trigger.timer(minutes: 1) {
-        didSet { if trigger != oldValue { criterion = "" } }
+        didSet {
+            if trigger != oldValue {
+                criterion = ""
+                checkSchedule = .whenStill
+            }
+        }
     }
     /// Minutes before giving up on a trigger that might never happen.
     var limit = 30
@@ -89,11 +116,19 @@ final class SleepModel {
     private(set) var stillSeconds: Int
     /// Editable text for typing an exact stillness duration without clamping mid-keystroke.
     var stillSecondsDraft: String
+    /// Seconds between periodic AI finish checks.
+    private(set) var pollSeconds: Int
+    /// Editable text for typing an exact periodic check interval without clamping mid-keystroke.
+    var pollSecondsDraft: String
+
+    private static func draft(forSeconds seconds: Int, presets: [Int]) -> String {
+        presets.contains(seconds) ? "" : String(seconds)
+    }
 
     func setStillSeconds(_ seconds: Int) {
         guard !busy else { return }
         stillSeconds = Trigger.validStillSeconds(seconds)
-        stillSecondsDraft = String(stillSeconds)
+        stillSecondsDraft = Self.draft(forSeconds: stillSeconds, presets: Trigger.stillPresets)
         defaults.set(stillSeconds, forKey: "stillSeconds")
     }
 
@@ -102,12 +137,42 @@ final class SleepModel {
         if let parsed = Int(trimmed) {
             setStillSeconds(parsed)
         } else {
-            stillSecondsDraft = String(stillSeconds)
+            stillSecondsDraft = Self.draft(forSeconds: stillSeconds, presets: Trigger.stillPresets)
         }
+    }
+
+    func setPollSeconds(_ seconds: Int) {
+        guard !busy else { return }
+        pollSeconds = Trigger.validPollSeconds(seconds)
+        pollSecondsDraft = Self.draft(forSeconds: pollSeconds, presets: Trigger.pollPresets)
+        defaults.set(pollSeconds, forKey: "pollSeconds")
+    }
+
+    func commitPollSecondsDraft() {
+        let trimmed = pollSecondsDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = Int(trimmed) {
+            setPollSeconds(parsed)
+        } else {
+            pollSecondsDraft = Self.draft(forSeconds: pollSeconds, presets: Trigger.pollPresets)
+        }
+    }
+
+    func selectCheckSchedule(_ schedule: CheckSchedule) {
+        guard schedule != checkSchedule else { return }
+        if checkSchedule == .periodic {
+            commitPollSecondsDraft()
+        } else {
+            commitStillSecondsDraft()
+        }
+        checkSchedule = schedule
     }
 
     /// What "finished" looks like, in the agent’s words. Empty means no finish check.
     var criterion = ""
+    /// Whether the AI finish check waits for stillness (default) or polls every 30 seconds.
+    var checkSchedule: CheckSchedule = .whenStill
+    /// True while asleep in periodic-check mode (for the panel's status line).
+    var periodicChecking = false
     enum Tool { case home, speech, close }
     var tool: Tool = .home
     var toolStatus = ""
@@ -190,7 +255,7 @@ final class SleepModel {
             let granted = try await context.evaluatePolicy(
                 .deviceOwnerAuthentication,
                 // macOS puts "Tandem is trying to" in front of this.
-                localizedReason: "unlock settings")
+                localizedReason: "unlock Tandem settings so only you (not Skydive) can change them")
             guard authContext === context, granted else { return }
             // The Touch ID prompt takes activation. Take it back so scrolling and menus
             // inside Settings stay active, while switching to another app still locks Settings.
@@ -213,6 +278,7 @@ final class SleepModel {
     }
 
     private static let closedNote = "Skydive closed. No wake scheduled."
+    private static let cancelledNote = "Wait cancelled. Skydive is still closed."
 
     func controlSkydive(open: Bool) async {
         guard toolsAvailable, open || tool == .close else { return }
@@ -308,9 +374,15 @@ final class SleepModel {
     var choosingWindow = false
     var windowMode: Bool { choosingWindow || trigger.needsLimit }
     var skydiveOpen = Skydive.isRunning
+    /// Periodic AI checks have no stillness fallback, so a condition is required before pausing.
+    var needsCriterion: Bool {
+        trigger.needsLimit && checkReady && checkSchedule == .periodic
+            && criterion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     var canSleep: Bool {
         !inSetup && toolsAvailable && tool == .home && skydiveOpen && hasAccess && !choosingWindow
             && (!trigger.needsLimit || (hasScreenAccess && !chosenMissing))
+            && !needsCriterion
     }
 
     func selectTimer(_ timer: Trigger) {
@@ -342,7 +414,10 @@ final class SleepModel {
     var hasKey = false
     /// The finish check can be switched off without losing the saved key.
     var checkEnabled: Bool {
-        didSet { defaults.set(checkEnabled, forKey: "judgeEnabled") }
+        didSet {
+            defaults.set(checkEnabled, forKey: "judgeEnabled")
+            if !checkEnabled { checkSchedule = .whenStill }
+        }
     }
     /// On, with a key and an address: the "Finished when" box is offered.
     var checkReady: Bool {
@@ -388,11 +463,15 @@ final class SleepModel {
         case .watching(let watch):
             pending = (saved.bundle, saved.text)
             stage = .preparing
+            wakeRequested = false
+            cancelRequested = false
             Task { await resumeWatch(saved, watch: watch) }
         case .waiting(let deadline, let minutes):
             trigger = .timer(minutes: minutes)
             pending = (saved.bundle, saved.text)
             stage = .asleep(until: deadline, watching: nil)
+            wakeRequested = false
+            cancelRequested = false
             Task { await resumeTimer(saved, deadline: deadline, minutes: minutes) }
         }
     }
@@ -408,14 +487,14 @@ final class SleepModel {
             try validateNotPrivate(.window(window))
             trigger = .window(window)
             stillSeconds = Trigger.validStillSeconds(watch.stillSeconds)
-            stillSecondsDraft = String(stillSeconds)
+            stillSecondsDraft = Self.draft(forSeconds: stillSeconds, presets: Trigger.stillPresets)
             let activity = Self.awakeOptions(for: trigger, keepAwake: keepAwake).map {
                 ProcessInfo.processInfo.beginActivity(options: $0, reason: "Resuming a Tandem window watch")
             }
             defer { if let activity { ProcessInfo.processInfo.endActivity(activity) } }
             let watcher = try await WindowWatcher(window) { try validateNotPrivate(.window($0)) }
             let (outcome, verdict) = try await waitForWindow(
-                window, watcher: watcher, judge: nil, criterion: "", until: watch.deadline)
+                window, watcher: watcher, judge: nil, criterion: "", pollInterval: nil, until: watch.deadline)
             try await finishWait(bundle: saved.bundle, trigger: .window(window), text: saved.message,
                 outcome: outcome, verdict: verdict)
         } catch { fail(error) }
@@ -439,14 +518,24 @@ final class SleepModel {
     private func waitForTimer(until end: Date) async throws -> Trigger.Outcome {
         stage = .asleep(until: end, watching: nil)
         while Date() < end {
+            if cancelRequested { return .cancelled }
             if wakeRequested { return .wokenEarly }
             try await Task.sleep(for: .milliseconds(250))
         }
-        return .met
+        return cancelRequested ? .cancelled : .met
     }
 
     private func finishWait(bundle: URL, trigger: Trigger, text: String, outcome: Trigger.Outcome,
                             verdict: String?) async throws {
+        if outcome == .cancelled {
+            try wakeStore?.clear()
+            pending = nil
+            needsDraftReview = false
+            note("Wait cancelled. Skydive stays closed.")
+            toolStatus = Self.cancelledNote
+            stage = .idle
+            return
+        }
         stage = .waking
         let fact = trigger.fact(outcome)
         note(fact.prefix(1).uppercased() + fact.dropFirst())
@@ -480,10 +569,11 @@ final class SleepModel {
         case verdict(Judge.Verdict)
         case failed
     }
-    private var opinion: Opinion?
+    /// Local storage for one in-flight decision check so a cancelled request can never affect a later watch.
+    private final class PendingOpinion { var value: Opinion? }
 
-    /// A sleep stops asking after this many finish checks and wakes Skydive to look.
-    static let maxChecks = 6
+    /// A sleep stops asking after this many finish checks (stillness or periodic) and wakes Skydive to look.
+    static let maxChecks = 30
     /// How long a window may sit unchanged after a "not finished" before Skydive is woken to look.
     static let holdLimit: TimeInterval = 600
     /// Looks at the window that may fail in a row (30 seconds) before Skydive is woken.
@@ -536,7 +626,11 @@ final class SleepModel {
         let initialStill = Trigger.validStillSeconds(
             defaults.object(forKey: "stillSeconds") as? Int ?? Trigger.defaultStillSeconds)
         self.stillSeconds = initialStill
-        self.stillSecondsDraft = String(initialStill)
+        self.stillSecondsDraft = Self.draft(forSeconds: initialStill, presets: Trigger.stillPresets)
+        let initialPoll = Trigger.validPollSeconds(
+            defaults.object(forKey: "pollSeconds") as? Int ?? Trigger.defaultPollSeconds)
+        self.pollSeconds = initialPoll
+        self.pollSecondsDraft = Self.draft(forSeconds: initialPoll, presets: Trigger.pollPresets)
         self.setupDone = defaults.bool(forKey: "setupDone")
         self.voiceID = defaults.string(forKey: "speechVoice") ?? ""
         self.endpoint = defaults.string(forKey: "judgeEndpoint") ?? ""
@@ -645,6 +739,7 @@ final class SleepModel {
     }
 
     private var wakeRequested = false
+    private var cancelRequested = false
 
     var busy: Bool {
         switch stage {
@@ -668,8 +763,8 @@ final class SleepModel {
         if screen != hasScreenAccess { hasScreenAccess = screen }
         let open = Skydive.isRunning
         if open != skydiveOpen { skydiveOpen = open }
-        // Drop the note about closing Skydive once something has opened it again.
-        if toolStatus == Self.closedNote, open { toolStatus = "" }
+        // Drop the note about closing or cancelling once Skydive opens again.
+        if (toolStatus == Self.closedNote || toolStatus == Self.cancelledNote), open { toolStatus = "" }
         guard !busy else { return }
         // A private app is never listed, so it can never be watched.
         let found = await WindowWatcher.windows().filter { !isPrivate($0) }
@@ -752,8 +847,17 @@ final class SleepModel {
 
     func wakeNow() { wakeRequested = true }
 
+    /// Abort the active sleep without reopening Skydive or sending the note.
+    func cancelWait() { cancelRequested = true }
+
     func sleep() {
-        commitStillSecondsDraft()
+        if trigger.needsLimit {
+            if checkReady && checkSchedule == .periodic {
+                commitPollSecondsDraft()
+            } else {
+                commitStillSecondsDraft()
+            }
+        }
         guard canSleep else { return }
         guard wakeStore != nil else {
             fail(TandemError("Wake storage is unavailable. Relaunch Tandem before pausing."))
@@ -763,6 +867,7 @@ final class SleepModel {
         toolStatus = ""
         stage = .preparing
         wakeRequested = false
+        cancelRequested = false
         pending = nil
         log = []
         Task { await run() }
@@ -833,10 +938,23 @@ final class SleepModel {
             var watcher: WindowWatcher?
             var judge: Judge?
             var criterion = ""
+            var pollInterval: TimeInterval?
             if case .window(let window) = trigger {
+                let wantsPeriodic = checkReady && checkSchedule == .periodic
                 criterion = self.criterion.trimmingCharacters(in: .whitespacesAndNewlines)
-                // A mistyped service address should stop the sleep before Skydive is quit.
-                if !criterion.isEmpty { judge = try makeJudge() }
+                if wantsPeriodic && criterion.isEmpty {
+                    throw TandemError("Enter a finish condition to check periodically.")
+                }
+                // A mistyped address or missing Keychain key must stop the sleep before Skydive is quit.
+                if wantsPeriodic || (checkReady && !criterion.isEmpty) {
+                    guard let createdJudge = try makeJudge() else {
+                        loadKeyState()
+                        throw TandemError(
+                            "Tandem couldn’t read the saved API key from Keychain. Re-save it in Settings.")
+                    }
+                    judge = createdJudge
+                    pollInterval = checkSchedule.pollInterval(seconds: pollSeconds)
+                }
                 // Prove the window can be seen before Skydive is quit.
                 let created = try await WindowWatcher(window) { try validateNotPrivate(.window($0)) }
                 guard case .frame = await created.sample() else {
@@ -888,7 +1006,8 @@ final class SleepModel {
                     try wakeStore?.save(SavedWake(bundle: bundle, message: text, text: recovery, phase: .watching(watch)))
                 }
                 (outcome, verdict) = try await waitForWindow(
-                    window, watcher: watcher, judge: judge, criterion: criterion, until: deadline)
+                    window, watcher: watcher, judge: judge, criterion: criterion, pollInterval: pollInterval,
+                    until: deadline)
             }
             try await finishWait(bundle: bundle, trigger: trigger, text: text, outcome: outcome, verdict: verdict)
         } catch {
@@ -981,6 +1100,7 @@ final class SleepModel {
         // The note has been used. The next sleep starts with empty boxes.
         message = ""
         criterion = ""
+        checkSchedule = .whenStill
         let wantsVoice = wakeMode.startsVoice(wasVoice: wasVoiceBeforeSleep)
         func enableVoiceIfWanted() async -> Bool {
             guard wantsVoice else { return false }
@@ -1021,9 +1141,53 @@ final class SleepModel {
                 : "Message sent. Tandem pressed Continue on Skydive’s usage pause.")
     }
 
+    /// Advance a periodic check schedule from the previous target time so API latency
+    /// does not drift the cadence, skipping missed slots if a request took longer than `interval`.
+    nonisolated static func nextCheckTime(after scheduled: Date, now: Date, interval: TimeInterval) -> Date {
+        let step = max(1, interval)
+        var next = scheduled.addingTimeInterval(step)
+        while next <= now {
+            next = next.addingTimeInterval(step)
+        }
+        return next
+    }
+
+    private func interruptedOutcome(until end: Date) -> Trigger.Outcome? {
+        if cancelRequested { return .cancelled }
+        if wakeRequested { return .wokenEarly }
+        if Date() >= end { return .timedOut }
+        return nil
+    }
+
+    /// Wait for a single decision check while letting Cancel, Wake now or the deadline interrupt cleanly.
+    private func askUntilReady(
+        _ judge: Judge, criterion: String, context: Judge.Context, until end: Date
+    ) async throws -> (Opinion?, Trigger.Outcome?) {
+        if let outcome = interruptedOutcome(until: end) {
+            return (nil, outcome)
+        }
+        checking = true
+        defer { checking = false }
+        let box = PendingOpinion()
+        let request = Task { box.value = await ask(judge, criterion: criterion, context: context) }
+        defer { request.cancel() }
+        while box.value == nil {
+            if let outcome = interruptedOutcome(until: end) {
+                return (nil, outcome)
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        // Recheck after sleeping so Cancel, Wake now or deadline always wins over a simultaneously arriving verdict.
+        if let outcome = interruptedOutcome(until: end) {
+            return (nil, outcome)
+        }
+        return (box.value, nil)
+    }
+
     /// Wait for the trigger. The second value is the finish check’s view, for the wake note.
     private func waitForWindow(
-        _ window: WindowRef, watcher: WindowWatcher?, judge: Judge?, criterion: String, until end: Date
+        _ window: WindowRef, watcher: WindowWatcher?, judge: Judge?, criterion: String,
+        pollInterval: TimeInterval?, until end: Date
     ) async throws
         -> (Trigger.Outcome, String?)
     {
@@ -1031,6 +1195,7 @@ final class SleepModel {
         guard let watcher else { throw TandemError("Tandem lost track of that window.") }
         stillFor = 0
         waitingForChange = false
+        periodicChecking = pollInterval != nil
         stage = .asleep(until: end, watching: window.app)
         let needed = Double(stillSeconds)
         // Kept from the first sample, so the service can compare then with now.
@@ -1039,17 +1204,22 @@ final class SleepModel {
         var asked = 0
         var misses = 0
         var heldSince: Date?
+        var nextPeriodicCheck = pollInterval.map { start.addingTimeInterval($0) }
         var stillness = Stillness()
         // Evidence for tuning: a gap close to the chosen length means it was nearly too short.
         defer {
             checking = false
             waitingForChange = false
-            record(
-                "Longest quiet gap before the window changed again: \(Int(stillness.longestGap)) s, with \(stillSeconds) s needed"
-            )
+            periodicChecking = false
+            if pollInterval == nil {
+                record(
+                    "Longest quiet gap before the window changed again: \(Int(stillness.longestGap)) s, with \(stillSeconds) s needed"
+                )
+            }
         }
         var next = start
         while Date() < end {
+            if cancelRequested { return (.cancelled, nil) }
             if wakeRequested { return (.wokenEarly, nil) }
             if Date() >= next {
                 next = Date().addingTimeInterval(2)
@@ -1062,13 +1232,72 @@ final class SleepModel {
                     misses += 1
                     if misses >= Self.maxMisses { return (.cantSee, nil) }
                 case .frame(let pixels, let image):
+                    if let outcome = interruptedOutcome(until: end) {
+                        return (outcome, nil)
+                    }
                     misses = 0
-                    stillFor = stillness.add(pixels, at: Date())
-                    waitingForChange = stillness.isHeld
+                    let now = Date()
                     if judge != nil && !sawFirst {
                         before = Judge.jpeg(of: image)
                         sawFirst = true
                     }
+                    if let interval = pollInterval, let checkAt = nextPeriodicCheck {
+                        guard now >= checkAt else {
+                            next = min(next, checkAt)
+                            break
+                        }
+                        guard let judge else { return (.checked, nil) }
+                        guard asked < Self.maxChecks else {
+                            return (
+                                .checked, "Tandem checked \(asked) times and stopped asking. Check."
+                            )
+                        }
+                        guard let jpeg = Judge.jpeg(of: image) else {
+                            note("The window’s shape doesn’t fit the decision service, so it wasn’t asked")
+                            return (.checked, "Tandem could not check whether it finished. Check.")
+                        }
+                        asked += 1
+                        let context = Judge.Context(
+                            app: window.app, title: window.title,
+                            watchedSeconds: Int(now.timeIntervalSince(start)), stillSeconds: 0,
+                            periodic: true, before: before, now: jpeg)
+                        let (result, interrupted) = try await askUntilReady(
+                            judge, criterion: criterion, context: context, until: end)
+                        if let interrupted { return (interrupted, nil) }
+                        switch result {
+                        case .verdict(.notFinished(let probability)):
+                            if asked >= Self.maxChecks {
+                                return (
+                                    .checked, "Tandem checked \(asked) times and stopped asking. Check."
+                                )
+                            }
+                            let scheduledNext = Self.nextCheckTime(after: checkAt, now: Date(), interval: interval)
+                            let wait = max(1, Int(scheduledNext.timeIntervalSinceNow.rounded()))
+                            note(
+                                "Checked and doesn’t look finished (\(Self.percent(probability))). Checking again in \(wait) s"
+                            )
+                            nextPeriodicCheck = scheduledNext
+                        case .verdict(.finished(let probability)):
+                            return (
+                                .checked, "It looks finished: “\(criterion)” is \(Self.percent(probability)) likely."
+                            )
+                        case .verdict(.needsAttention(let probability)):
+                            return (
+                                .checked,
+                                "It does not look finished. It looks failed or stuck on a prompt (\(Self.percent(probability)) likely). Check."
+                            )
+                        case .verdict(.unsure(let probability)):
+                            return (
+                                .checked,
+                                "It is unclear whether it finished: “\(criterion)” is \(Self.percent(probability)) likely. Check."
+                            )
+                        case .failed, .none:
+                            return (.checked, "Tandem could not check whether it finished. Check.")
+                        }
+                        break
+                    }
+                    stillFor = stillness.add(pixels, at: now)
+                    waitingForChange = stillness.isHeld
                     if !stillness.isHeld { heldSince = nil }
                     if let held = heldSince, Date().timeIntervalSince(held) >= Self.holdLimit {
                         return (
@@ -1100,19 +1329,16 @@ final class SleepModel {
                         app: window.app, title: window.title,
                         watchedSeconds: Int(Date().timeIntervalSince(start)), stillSeconds: stillSeconds,
                         before: before, now: jpeg)
-                    opinion = nil
-                    checking = true
-                    let request = Task { opinion = await ask(judge, criterion: criterion, context: context) }
-                    while opinion == nil {
-                        if wakeRequested || Date() >= end {
-                            request.cancel()
-                            return (wakeRequested ? .wokenEarly : .timedOut, nil)
-                        }
-                        try await Task.sleep(for: .milliseconds(250))
-                    }
-                    checking = false
-                    switch opinion {
+                    let (result, interrupted) = try await askUntilReady(
+                        judge, criterion: criterion, context: context, until: end)
+                    if let interrupted { return (interrupted, nil) }
+                    switch result {
                     case .verdict(.notFinished(let probability)):
+                        if asked >= Self.maxChecks {
+                            return (
+                                .met, "Tandem asked \(asked) times whether it finished and stopped asking. Check."
+                            )
+                        }
                         note(
                             "Went still but doesn’t look finished (\(Self.percent(probability))). Waiting for it to change"
                         )

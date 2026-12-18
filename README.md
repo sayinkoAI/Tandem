@@ -11,13 +11,17 @@
 <h2 align="center">Stop spending credits watching progress bars.</h2>
 
 <p align="center">
-  Skydive, ChatGPT’s computer-use agent, uses credits while it listens. With Tandem, it can leave itself a note and quit while a build or export runs. Tandem waits in your Mac’s menu bar, then reopens Skydive and delivers the note.
+  OpenAI's Skydive stays active and uses credits every second, including while it waits. Tandem lets Skydive write a note to itself and quit while an agent works, a video plays, or an app runs. Once it's finished, Tandem wakes Skydive back up.
 </p>
 
-<h3 align="center"><a href="#installation"><ins>Install Tandem</ins></a> &nbsp;·&nbsp; <a href="docs/getting-started.md"><ins>Get started →</ins></a></h3>
+<h3 align="center"><a href="#installation"><ins>Install Tandem →</ins></a></h3>
 
 <p align="center">
-  <img src="docs/assets/overview.jpg" alt="Example of Tandem set to wake Skydive after Claude Code’s terminal in Rex stays still for 15 seconds, with a note to review the README draft." width="960" />
+  <img src="docs/assets/workflow.png" alt="Skydive leaves a note and goes to sleep. Tandem watches the terminal and wakes Skydive when the work stops." width="960" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/overview.jpg" alt="Example of Tandem set to wake Skydive after Claude Code’s Terminal window stays still for 15 seconds, with a note to review the README draft." width="960" />
 </p>
 
 ## Features
@@ -42,13 +46,27 @@ If a download needs five more minutes, set a timer. You can always wake Skydive 
 
 ### Watch a window
 
-A build could take two minutes or twenty. When the terminal goes quiet, Tandem wakes Skydive to check whether the build finished or stalled.
+A build could take two minutes or twenty. When a window goes quiet, Tandem wakes Skydive back up.
 
-[Window setup](docs/getting-started.md#watch-a-window) · [Optional AI check →](docs/how-it-works.md#optional-ai-finish-check)
+[Window setup →](docs/getting-started.md#watch-a-window)
 
 </td>
 <td width="50%">
-  <a href="docs/assets/watch.webp"><picture><source media="(prefers-reduced-motion: no-preference)" srcset="docs/assets/watch.webp" type="image/webp"><img src="docs/assets/watch.png" alt="Tandem counting 15 seconds of stillness in Rex before waking Skydive" width="100%" /></picture></a>
+  <a href="docs/assets/watch.webp"><picture><source media="(prefers-reduced-motion: no-preference)" srcset="docs/assets/watch.webp" type="image/webp"><img src="docs/assets/watch.png" alt="Tandem counting 15 seconds of stillness in a terminal (Rex) before waking Skydive" width="100%" /></picture></a>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="middle">
+
+### Verify using a Decision Model
+
+A quiet window might still be mid-step—or an animated page or live stream might never go still. Skydive can describe what "done" looks like, and Tandem asks a decision model to confirm if something's done before waking Skydive.
+
+[Set up the AI finish check →](docs/how-it-works.md#optional-ai-finish-check)
+
+</td>
+<td width="50%">
+  <a href="docs/assets/check.png"><img src="docs/assets/check.png" alt="Tandem’s AI finish check enabled with the condition ‘the test summary has printed’" width="100%" /></a>
 </td>
 </tr>
 <tr>
@@ -67,21 +85,38 @@ Even in a fresh conversation, Skydive gets your note and the reason it woke up. 
 </tr>
 </table>
 
+Tandem also includes a built-in **Text to speech** tab so Skydive can speak updates out loud using your Mac’s system voices.
+
+Tandem runs locally on your Mac. Data is never sent elsewhere, unless if you enable the Decision Model feature, where you supply an inference endpoint and an API key.
+
 ## Installation
 
-Tandem runs on macOS 14 or later and works with Skydive in the ChatGPT Mac app. To build from source, install Xcode or Apple’s Command Line Tools with Swift 6 and the macOS 26 SDK or later.
+Tandem runs on macOS 14 or later and works with Skydive in the ChatGPT Mac app.
 
-Run these commands in Terminal.
+### Homebrew (recommended)
+
+```sh
+brew install sayinkoAI/tap/tandem-skydive
+tandem-skydive
+```
+
+### Build from source
+
+Building from source requires Xcode or Apple’s Command Line Tools with Swift 6 and the macOS 26 SDK or later; the built app runs on macOS 14+.
 
 ```sh
 git clone https://github.com/sayinkoAI/tandem.git
 cd tandem
-make build
-open build/Tandem.app
+make install
+open /Applications/Tandem.app
 ```
 
-Follow the [first-run checklist](docs/getting-started.md#first-run) to enable Accessibility so Tandem can deliver wake notes. Screen Recording is only needed to watch a window.
+Follow the [first-run checklist](docs/getting-started.md#first-run) to enable Accessibility so Tandem can deliver wake notes. Screen Recording is needed for window watching support.
+
+Tandem is being released as an experimental repo. Code is provided as is. 
 
 ---
 
 [Setup](docs/getting-started.md) · [How it works and privacy](docs/how-it-works.md) · [Development](docs/development.md) · [MIT license](LICENSE)
+
+Made by [Sayinko](https://sayinko.ai) · Not affiliated with OpenAI.

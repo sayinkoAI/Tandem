@@ -72,9 +72,11 @@ import Testing
 
     @Test func stillnessDefaultsToFifteenAndRemembersWholeSeconds() {
         let (model, defaults) = makeModel()
-        #expect(model.stillSeconds == 15)
+        #expect(model.stillSeconds == 15 && model.stillSecondsDraft.isEmpty)
         model.setStillSeconds(1)
-        #expect(model.stillSeconds == 5)
+        #expect(model.stillSeconds == 5 && model.stillSecondsDraft == "5")
+        model.setStillSeconds(30)
+        #expect(model.stillSeconds == 30 && model.stillSecondsDraft.isEmpty)
         model.setStillSeconds(900)
         #expect(model.stillSeconds == 300)
         model.setStillSeconds(77)
@@ -197,6 +199,34 @@ import Testing
         #expect(!model.blocksQuit)
     }
 
+    @Test func cancelWaitStopsActiveTimerWithoutWakingSkydive() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tandem-cancel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        do {
+            let store = try WakeStore(directory: dir)
+            try store.save(
+                SavedWake(
+                    bundle: URL(fileURLWithPath: "/nonexistent/Skydive.app"),
+                    message: "Keep this note",
+                    text: "Keep this note [Tandem: cancelled test.]",
+                    phase: .waiting(until: Date().addingTimeInterval(300), minutes: 5)))
+        }
+
+        let (model, _) = makeModel(skydiveOpen: false)
+        try model.restoreWake(in: dir)
+        #expect(model.busy && model.canRetryWake)
+        model.cancelWait()
+        for _ in 0..<20 where model.busy {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!model.busy && !model.canRetryWake)
+        #expect(model.message == "Keep this note")
+        #expect(model.toolStatus.contains("Wait cancelled"))
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("pending-wake.json").path))
+    }
+
     @Test func conditionBelongsToOneWindow() {
         let (model, _) = makeModel()
         var window = WindowRef(id: 1, app: "Rex", title: "tests", pid: 12)
@@ -211,8 +241,76 @@ import Testing
         model.selectWindow(WindowRef(id: 2, app: "Rex", title: "tests", pid: 13))
         #expect(model.criterion.isEmpty)
         model.criterion = "Done"
+        model.checkSchedule = .periodic
+        #expect(SleepModel.CheckSchedule.whenStill.pollInterval(seconds: 60) == nil)
+        #expect(SleepModel.CheckSchedule.periodic.pollInterval(seconds: 60) == 60)
+        #expect(SleepModel.CheckSchedule.periodic.pollInterval(seconds: 5) == 15)
+        #expect(model.pollSeconds == 30 && model.pollSecondsDraft.isEmpty)
+        model.setPollSeconds(5)
+        #expect(model.pollSeconds == 15 && model.pollSecondsDraft == "15")
+        model.setPollSeconds(120)
+        #expect(model.pollSeconds == 120 && model.pollSecondsDraft.isEmpty)
+        model.pollSecondsDraft = " 45 "
+        model.commitPollSecondsDraft()
+        #expect(model.pollSeconds == 45 && model.pollSecondsDraft == "45")
+        model.pollSecondsDraft = "999"
+        model.commitPollSecondsDraft()
+        #expect(model.pollSeconds == 300 && model.pollSecondsDraft == "300")
+        model.pollSecondsDraft = "not-a-number"
+        model.commitPollSecondsDraft()
+        #expect(model.pollSeconds == 300 && model.pollSecondsDraft == "300")
+        // Switching schedules commits the outgoing draft instead of losing it.
+        model.pollSecondsDraft = "75"
+        model.selectCheckSchedule(.whenStill)
+        #expect(model.pollSeconds == 75 && model.pollSecondsDraft == "75" && model.checkSchedule == .whenStill)
+        model.stillSecondsDraft = "42"
+        model.selectCheckSchedule(.periodic)
+        #expect(model.stillSeconds == 42 && model.stillSecondsDraft == "42" && model.checkSchedule == .periodic)
+        // Periodic cadence advances from scheduled slot without drifting by API latency.
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        #expect(SleepModel.nextCheckTime(after: t0, now: t0.addingTimeInterval(10), interval: 30) == t0.addingTimeInterval(30))
+        #expect(SleepModel.nextCheckTime(after: t0, now: t0.addingTimeInterval(35), interval: 30) == t0.addingTimeInterval(60))
+        model.hasAccess = true
+        model.hasScreenAccess = true
+        model.endpoint = "https://example.com/v1/decisions"
+        model.hasKey = true
+        model.checkEnabled = true
+        #expect(!model.needsCriterion && model.canSleep)
+        model.criterion = "   "
+        #expect(model.needsCriterion && !model.canSleep)
+        model.checkSchedule = .whenStill
+        #expect(!model.needsCriterion && model.canSleep)
+        model.checkSchedule = .periodic
         model.selectTimer(.timer(minutes: 1))
-        #expect(model.criterion.isEmpty)
+        #expect(model.criterion.isEmpty && model.checkSchedule == .whenStill && !model.needsCriterion)
+    }
+
+    @Test func windowViewWithFinishCheckFitsWithoutScrolling() {
+        let (model, _) = makeModel()
+        model.hasAccess = true
+        model.hasScreenAccess = true
+        model.endpoint = "https://example.com/v1/decisions"
+        model.hasKey = true
+        model.checkEnabled = true
+        model.windows = [WindowRef(id: 1, app: "Rex", title: "tandem")]
+        model.trigger = .window(model.windows[0])
+        model.criterion = "the test summary has printed"
+        let panel = FloatingPanel(model: model)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        panel.contentView?.layoutSubtreeIfNeeded()
+
+        func findScrollViews(_ view: NSView) -> [NSScrollView] {
+            var out: [NSScrollView] = []
+            if let sv = view as? NSScrollView { out.append(sv) }
+            for sub in view.subviews { out.append(contentsOf: findScrollViews(sub)) }
+            return out
+        }
+        let svs = panel.contentView.map(findScrollViews) ?? []
+        #expect(!svs.isEmpty)
+        if let sv = svs.first, let doc = sv.documentView {
+            #expect(doc.frame.height <= sv.contentView.bounds.height + 1)
+        }
     }
 
     @Test func captureChecksLiveOwnerAndPrivacy() throws {
@@ -300,6 +398,13 @@ import Testing
         #expect(
             FloatingPanel.clampedTopLeft(for: NSPoint(x: 1400, y: 850), size: size, screens: [main, side])
                 == NSPoint(x: 1440, y: 850))
+        // Short display: panel height shrinks to stay inside the visible frame so the Pause button stays reachable.
+        let short = NSRect(x: 0, y: 40, width: 1280, height: 680)
+        let fitted = FloatingPanel.fittedSize(for: short)
+        #expect(fitted.width == size.width && fitted.height == 664)
+        let shortFrame = FloatingPanel.clampedFrame(
+            for: NSPoint(x: 100, y: 720), preferredSize: size, screens: [short])
+        #expect(shortFrame != nil && shortFrame!.height == 664 && shortFrame!.minY >= short.minY)
     }
 
     @Test func setupBlocksPausingUntilFinishedAndPersistsFlag() {

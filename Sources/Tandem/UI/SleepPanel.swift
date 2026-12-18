@@ -3,10 +3,10 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SleepPanel: View {
-    private enum Field: Hashable { case note, speech, stillSeconds }
+    private enum Field: Hashable { case note, speech, stillSeconds, pollSeconds }
 
     /// One size for every screen, set by the tallest: a watched window with the finish check filled in.
-    static let size = CGSize(width: 422, height: 720)
+    nonisolated static let size = CGSize(width: 422, height: 770)
     @Bindable var model: SleepModel
     @FocusState private var focusedField: Field?
     /// Off for rendered previews, which supply their own windows and permissions.
@@ -82,7 +82,8 @@ struct SleepPanel: View {
             }
         }
         .padding(18)
-        .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
+        .frame(width: Self.size.width, alignment: .top)
+        .frame(maxHeight: .infinity, alignment: .top)
         .pianoGlass(showContours: !model.showsSettings)
         .buttonStyle(PanelButton())
         .foregroundStyle(Color.white)
@@ -131,8 +132,10 @@ struct SleepPanel: View {
     /// headings. Things to be read, such as window names and help text, stay in plain type.
     static let label = Font.mono(11, 600)
 
-    private func card<Content: View>(padding: CGFloat = 12, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10, content: content)
+    private func card<Content: View>(
+        padding: CGFloat = 12, spacing: CGFloat = 10, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: spacing, content: content)
             .frame(maxWidth: .infinity, alignment: .leading).padding(padding)
             .background(.white.opacity(0.055), in: CutPanel(cut: 12))
     }
@@ -570,7 +573,7 @@ struct SleepPanel: View {
                 modeButton("Timer ends", icon: "timer", selected: !model.windowMode) {
                     if model.windowMode { model.selectTimer(Trigger.timers[0]) }
                 }
-                modeButton("Window is still", icon: "macwindow", selected: model.windowMode) {
+                modeButton(model.checkReady ? "Watch window" : "Window is still", icon: "macwindow", selected: model.windowMode) {
                     if !model.windowMode { model.choosingWindow = true }
                 }
             }
@@ -651,11 +654,43 @@ struct SleepPanel: View {
                 windowRow(window)
                 Button("Change") { model.choosingWindow = true }.commandType().buttonStyle(PanelButton(height: 42))
             }
-            // Both choices about the wait stay on screen, worded as what will happen, so
-            // they can be read and set in one look.
+            // Pick the watch mode first, top to bottom, so changing it never alters anything above.
             let checking =
                 model.checkReady && !model.criterion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            stillnessControl(checking: checking)
+            let periodic = model.checkReady && model.checkSchedule == .periodic
+            if model.checkReady {
+                HStack(spacing: 6) {
+                    Text("Wake").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 56, alignment: .leading)
+                    ForEach(SleepModel.CheckSchedule.allCases) { schedule in
+                        chip(schedule.label, chosen: model.checkSchedule == schedule, height: 26) {
+                            model.selectCheckSchedule(schedule)
+                            focusedField = nil
+                        }
+                    }
+                }
+            }
+            if periodic {
+                secondsControl(
+                    title: "Check every",
+                    presets: Trigger.pollPresets,
+                    range: Trigger.pollRange,
+                    selected: model.pollSeconds,
+                    draft: $model.pollSecondsDraft,
+                    field: .pollSeconds,
+                    choose: model.setPollSeconds,
+                    commit: model.commitPollSecondsDraft)
+            } else {
+                secondsControl(
+                    title: checking ? "Check if still for" : "Wake if still for",
+                    presets: Trigger.stillPresets,
+                    range: Trigger.stillRange,
+                    selected: model.stillSeconds,
+                    draft: $model.stillSecondsDraft,
+                    field: .stillSeconds,
+                    choose: model.setStillSeconds,
+                    commit: model.commitStillSecondsDraft)
+            }
             optionRow("Wake anyway after", Trigger.limits, label: Trigger.limitLabel, chosen: model.limit) {
                 model.limit = $0
             }
@@ -666,14 +701,12 @@ struct SleepPanel: View {
                     Text(model.checkReady ? "On" : "Off").font(Self.label).textCase(.uppercase).tracking(0.9)
                         .foregroundStyle(model.checkReady ? Color.lume : Color.signal)
                     Spacer()
+                    if model.checkReady {
+                        Text("MAX \(SleepModel.maxChecks) CHECKS")
+                            .tracking(1.0).foregroundStyle(.white.opacity(0.65)).font(.mono(10, 400))
+                    }
                 }
                 if model.checkReady {
-                    // What it does and why, before the box that asks for the condition.
-                    Text(
-                        "Tandem takes a screenshot when you pause and again when the window goes still. A decision model compares them to decide if the job is done."
-                    )
-                    .font(.caption).foregroundStyle(.white.opacity(0.82)).fixedSize(
-                        horizontal: false, vertical: true)
                     TextField(
                         "Finished when", text: $model.criterion,
                         prompt: Text(""), axis: .vertical
@@ -683,12 +716,14 @@ struct SleepPanel: View {
                     .textFieldStyle(.plain).lineLimit(1...2).padding(10)
                     .entryField()
                     Text(
-                        checking
-                            ? "Sends two screenshots, app, title, this condition and times to \(model.serviceName). Your note is not included."
-                            : "Leave empty to skip the check and wake on stillness alone."
+                        periodic && !checking
+                            ? "Describe what finished looks like to check every \(model.pollSeconds) s."
+                            : checking
+                                ? "Sends screenshots, app, title, this condition and times to \(model.serviceName). Your note is never sent."
+                                : "Leave empty to skip the check and wake on stillness alone."
                     )
-                    .font(.caption).foregroundStyle(.white.opacity(0.74)).fixedSize(
-                        horizontal: false, vertical: true)
+                    .font(.caption).foregroundStyle(periodic && !checking ? Color.signal : .white.opacity(0.74))
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("Skydive wakes as soon as the window goes still.")
                         .font(.caption).foregroundStyle(.white.opacity(0.74)).fixedSize(
@@ -698,44 +733,60 @@ struct SleepPanel: View {
         }
     }
 
-    private func stillnessControl(checking: Bool) -> some View {
-        let title = checking ? "Check if still for" : "Wake if still for"
-        let range = Trigger.stillRange
-        let seconds = Binding(get: { model.stillSeconds }, set: { model.setStillSeconds($0) })
-        return HStack(spacing: 8) {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.9))
-                .fixedSize()
-            Slider(
-                value: Binding(get: { Double(seconds.wrappedValue) }, set: { seconds.wrappedValue = Int($0.rounded()) }),
-                in: Double(range.lowerBound)...Double(range.upperBound)
-            ) { Text(title) }
-            .labelsHidden()
-            .accessibilityValue("\(model.stillSeconds) seconds")
+    private func secondsControl(
+        title: String, presets: [Int], range: ClosedRange<Int>,
+        selected: Int, draft: Binding<String>, field: Field,
+        choose: @escaping (Int) -> Void, commit: @escaping () -> Void
+    ) -> some View {
+        let custom = !presets.contains(selected)
+        let presetList = presets.map(Trigger.stillLabel).joined(separator: ", ")
+        return HStack(spacing: 6) {
+            Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+                .foregroundStyle(.white.opacity(0.9)).frame(width: 150, alignment: .leading)
+            ForEach(presets, id: \.self) { seconds in
+                chip(Trigger.stillLabel(seconds), chosen: selected == seconds, height: 26) {
+                    choose(seconds)
+                    focusedField = nil
+                }
+            }
             HStack(spacing: 2) {
-                TextField(title, text: $model.stillSecondsDraft, prompt: Text(""))
-                    .focused($focusedField, equals: .stillSeconds)
+                TextField(title, text: draft, prompt: Text(""))
+                    .focused($focusedField, equals: field)
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
-                    .font(.mono(12))
-                    .foregroundStyle(Color.lume)
-                    .frame(width: 30)
-                    .onSubmit { model.commitStillSecondsDraft() }
+                    .font(.mono(11, custom ? 600 : 400))
+                    .foregroundStyle(custom ? Color.lume : Color.white)
+                    .frame(minWidth: 20, maxWidth: .infinity)
+                    .onSubmit { commit() }
                     .onChange(of: focusedField) { oldValue, newValue in
-                        if oldValue == .stillSeconds && newValue != .stillSeconds {
-                            model.commitStillSecondsDraft()
+                        if oldValue == field && newValue != field {
+                            commit()
                         }
                     }
                     .accessibilityLabel("\(title) in seconds")
-                Text("s").font(.mono(12)).foregroundStyle(Color.lume.opacity(0.8))
+                if !draft.wrappedValue.isEmpty {
+                    Text("s").font(.mono(11)).foregroundStyle(custom ? Color.lume.opacity(0.85) : .white.opacity(0.6))
+                }
+            }
+            .overlay {
+                if draft.wrappedValue.isEmpty {
+                    Text("sec").font(.mono(11)).foregroundStyle(.white.opacity(0.45))
+                        .allowsHitTesting(false)
+                }
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .entryField()
-            Stepper(title, value: seconds, in: range).labelsHidden()
-                .accessibilityValue("\(model.stillSeconds) seconds")
+            .frame(maxWidth: .infinity)
+            .frame(height: 26)
+            .background(custom ? Color.lume.opacity(0.14) : Color.black.opacity(0.42), in: CutPanel(cut: 6))
+            .overlay(
+                CutPanel(cut: 6).strokeBorder(
+                    custom || focusedField == field ? Color.lume.opacity(0.85) : .white.opacity(0.18)
+                ).allowsHitTesting(false)
+            )
+            .background { FocusArea { focusedField = field } }
         }
-        .frame(height: 28)
-        .help("Choose 5 to 300 seconds. Drag the slider, type a number, or use the arrows.")
+        .frame(height: 26)
+        .help("Choose \(presetList), or type any number from \(range.lowerBound) to \(range.upperBound) seconds.")
     }
 
     private func optionRow(
@@ -785,6 +836,7 @@ struct SleepPanel: View {
         if model.windowMode && !model.hasScreenAccess { return "Screen Recording required" }
         if model.choosingWindow || model.chosenMissing { return "Choose a window first" }
         if !model.hasAccess { return "Accessibility required" }
+        if model.needsCriterion { return "Enter a finish condition" }
         if case .window(let window) = model.trigger { return "Pause Skydive & watch \(window.app)" }
         return "Pause Skydive for \(model.trigger.label)"
     }
@@ -808,9 +860,11 @@ struct SleepPanel: View {
                             Text(
                                 model.checking
                                     ? "Checking whether it finished… · gives up in \(clock)"
-                                    : model.waitingForChange
-                                        ? "Waiting for the window to change… · gives up in \(clock)"
-                                        : "Still for \(Int(model.stillFor)) of \(model.stillSeconds) s · gives up in \(clock)"
+                                    : model.periodicChecking
+                                        ? "Checking every \(model.pollSeconds) s · gives up in \(clock)"
+                                        : model.waitingForChange
+                                            ? "Waiting for the window to change… · gives up in \(clock)"
+                                            : "Still for \(Int(model.stillFor)) of \(model.stillSeconds) s · gives up in \(clock)"
                             )
                             .font(.caption).monospacedDigit().foregroundStyle(.white.opacity(0.74))
                         }
@@ -818,10 +872,19 @@ struct SleepPanel: View {
                         status("Asleep · waking in \(clock)")
                     }
                 }
-                Button(action: model.wakeNow) {
-                    Label("Wake Skydive now", systemImage: "sun.max.fill")
-                        .font(.mono(13, 700)).textCase(.uppercase).tracking(0.9)
-                }.buttonStyle(PanelButton(primary: true, expand: true, height: 44))
+                HStack(spacing: 8) {
+                    Button(action: model.wakeNow) {
+                        Label("Wake Skydive now", systemImage: "sun.max.fill")
+                            .font(.mono(13, 700)).textCase(.uppercase).tracking(0.9)
+                    }.buttonStyle(PanelButton(primary: true, expand: true, height: 44))
+                    Button(action: model.cancelWait) {
+                        Label("Cancel", systemImage: "xmark")
+                            .font(.mono(13, 700)).textCase(.uppercase).tracking(0.9)
+                    }
+                    .buttonStyle(PanelButton(height: 44, inset: 14, danger: true))
+                    .accessibilityLabel("Cancel wait")
+                    .help("Cancel this wait without reopening Skydive.")
+                }
             }
         case .waking:
             status("Waking Skydive…")
@@ -1163,11 +1226,18 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         move()
     }
 
+    /// Shrink the panel height on short displays so the bottom action button stays on screen.
+    nonisolated static func fittedSize(for screen: NSRect) -> NSSize {
+        let maxHeight = max(480, floor(screen.height - 16))
+        return NSSize(width: SleepPanel.size.width, height: min(SleepPanel.size.height, maxHeight))
+    }
+
     /// Keep a saved position that still touches a screen by clamping it inside
     /// that screen's visible frame. Returns nil if the saved spot is on no screen.
-    nonisolated static func clampedTopLeft(for savedTopLeft: NSPoint, size: NSSize, screens: [NSRect]) -> NSPoint? {
+    nonisolated static func clampedFrame(for savedTopLeft: NSPoint, preferredSize: NSSize, screens: [NSRect]) -> NSRect? {
         let spot = NSRect(
-            x: savedTopLeft.x, y: savedTopLeft.y - size.height, width: size.width, height: size.height)
+            x: savedTopLeft.x, y: savedTopLeft.y - preferredSize.height,
+            width: preferredSize.width, height: preferredSize.height)
         var bestScreen: NSRect?
         var bestArea: CGFloat = 0
         for screen in screens {
@@ -1180,11 +1250,20 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             }
         }
         guard let screen = bestScreen else { return nil }
-        let maxX = max(screen.minX, screen.maxX - size.width)
+        let fitted = NSSize(
+            width: preferredSize.width,
+            height: min(preferredSize.height, max(480, floor(screen.height - 16))))
+        let maxX = max(screen.minX, screen.maxX - fitted.width)
         let x = min(max(savedTopLeft.x, screen.minX), maxX)
-        let minTopY = min(screen.maxY, screen.minY + size.height)
+        let minTopY = min(screen.maxY, screen.minY + fitted.height)
         let topY = min(max(savedTopLeft.y, minTopY), screen.maxY)
-        return NSPoint(x: x, y: topY)
+        return NSRect(x: x, y: topY - fitted.height, width: fitted.width, height: fitted.height)
+    }
+
+    nonisolated static func clampedTopLeft(for savedTopLeft: NSPoint, size: NSSize, screens: [NSRect]) -> NSPoint? {
+        clampedFrame(for: savedTopLeft, preferredSize: size, screens: screens).map {
+            NSPoint(x: $0.minX, y: $0.maxY)
+        }
     }
 
     /// Show the panel where it was last left, or under the menu bar icon the
@@ -1193,8 +1272,8 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
         if let saved = UserDefaults.standard.string(forKey: Self.originKey) {
             let corner = NSPointFromString(saved)
             let screens = NSScreen.screens.map(\.visibleFrame)
-            if let clamped = Self.clampedTopLeft(for: corner, size: frame.size, screens: screens) {
-                moveProgrammatically { setFrameTopLeftPoint(clamped) }
+            if let rect = Self.clampedFrame(for: corner, preferredSize: SleepPanel.size, screens: screens) {
+                moveProgrammatically { setFrame(rect, display: true) }
                 return
             }
         }
@@ -1206,9 +1285,11 @@ final class FloatingPanel: NSPanel, NSWindowDelegate {
             moveProgrammatically { center() }
             return
         }
+        let size = Self.fittedSize(for: screen.visibleFrame)
         let bounds = screen.visibleFrame.insetBy(dx: 8, dy: 8)
-        let x = min(max(bounds.minX, host.frame.midX - frame.width / 2), bounds.maxX - frame.width)
-        moveProgrammatically { setFrameTopLeftPoint(NSPoint(x: x, y: bounds.maxY)) }
+        let x = min(max(bounds.minX, host.frame.midX - size.width / 2), bounds.maxX - size.width)
+        let rect = NSRect(x: x, y: bounds.maxY - size.height, width: size.width, height: size.height)
+        moveProgrammatically { setFrame(rect, display: true) }
     }
 }
 

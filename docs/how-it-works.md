@@ -9,7 +9,8 @@ Tandem asks Skydive to quit normally and waits for a timer or a change in one wi
 | Trigger | When Tandem wakes Skydive | Permission for the trigger |
 | --- | --- | --- |
 | Timer | After 1, 5, 15 or 30 minutes | None |
-| Window | After 5 to 300 seconds of stillness (15 by default) | Screen Recording |
+| Window (**When still**) | After 5 to 300 seconds of stillness (15 s by default), optionally verified by an AI finish check | Screen Recording |
+| Window (**Check periodically**) | When the optional AI finish check matches on an interval of 15 to 300 seconds (30 s by default), even while the window keeps changing | Screen Recording |
 
 Both modes need Accessibility to deliver the note. A window watch also has a deadline of 15, 30, 60 or 120 minutes. Tandem wakes Skydive if the window closes or the deadline passes, even if a finish check asked it to wait. Tandem includes the reason in the note so Skydive knows what to check.
 
@@ -25,36 +26,41 @@ Stillness alone runs locally without a model. Tandem doesn’t save the frames t
 
 ## Optional AI finish check
 
-A quiet terminal might be waiting for a password. If you set a finish condition, Tandem can ask a decision service whether the job looks complete or needs attention. **Each check can incur API charges and sends window images to the service you choose.** Leave **Finished when** blank to use local stillness detection alone.
+A quiet terminal might be waiting for a password, and an animated page or live stream might never go still. If you set a finish condition, Tandem can ask a decision service whether the job looks complete or needs attention. **Each check can incur API charges and sends window images to the service you choose.**
+
+- **When still** (default): waits for local stillness first, then checks the window. Leave **Finished when** blank to skip the AI check and wake on stillness alone.
+- **Check periodically**: skips stillness and checks on your chosen interval (30 s by default, configurable from 15 to 300 s) even while the window keeps changing. **Finished when** is required before pausing.
 
 ### Configuration
 
 1. Open **Settings** and authenticate with macOS.
-2. Enable **AI finish check** and enter the decision API endpoint, model ID and API key. The default model is `typesafe/jev-1.14`.
+2. Enable **AI finish check** and enter the endpoint (for example, TypeSafe via OpenRouter at `https://openrouter.ai/api/v1/decisions`), model ID (`typesafe/jev-1.14` by default) and your API key. The model must support image inputs (`typesafe/jev-1.14` does).
 3. Choose **Save key**, then **Test connection**. The test sends a text-only question. It doesn’t verify image support.
-4. Choose **Back** to lock Settings. Select a window and fill in **Finished when** with something visible, such as “The test summary has printed.”
+4. Choose **Back** to lock Settings. Select a window, pick **When still** or **Check periodically**, and fill in **Finished when** with something visible, such as “The test summary has printed.”
 
 Switching the check off keeps the key. **Remove key** deletes it. Tandem stores keys in the login keychain by scheme, host and port. Changing only the path reuses the key. The endpoint must use HTTPS except on localhost or a loopback address. Tandem refuses redirects.
 
 ### What the service receives
 
-Once the window is still, Tandem sends the current screenshot and, when available, one from the beginning of the wait. The request includes the app name, window title, finish condition, elapsed time and time unchanged. The wake note itself is excluded. Anything visible in the screenshots can be read by the service. Use **Settings → Private apps** to exclude sensitive apps from the window picker.
+In **When still** mode, Tandem sends a request once the window has stayed still for your chosen duration. In **Check periodically** mode, Tandem sends a request on each interval while the window is being watched—even if the window is still changing.
 
-A compatible service accepts a JSON POST with `model`, `state`, `questions` and image `assets`. It returns a probability for each question it answers. See [Judge.swift](../Sources/Tandem/Judge.swift) for the request and response formats.
+Each request sends the current screenshot (`now`) and, when available, one from the beginning of the wait (`before`), along with the app name, window title, finish condition and elapsed time (plus time unchanged in **When still** mode; periodic checks omit `seconds_unchanged`). The wake note itself is excluded. Anything visible in the screenshots or window title can be read by the service. Use **Settings → Private apps** to exclude sensitive apps from the window picker.
+
+This feature is designed around **TypeSafe’s Decisions API via OpenRouter** (`POST /api/v1/decisions` with `model`, `state`, `noul` `questions` and base64 image `assets`, returning calibrated `0`–`1` probabilities under `answers`), and works with any compatible Decisions API endpoint.
 
 ### How Tandem decides
 
-Tandem evaluates these rules in order. The first question asks whether the finish condition is visible. The second asks whether the window shows a failure, crash or prompt for input.
+Tandem evaluates these rules in order. The first question asks whether the finish condition is visible. The second asks whether the current task is stopped on an error, failure, crash or prompt for input.
 
 | Result | Action |
 | --- | --- |
 | The request fails or the finish answer is missing | Wake Skydive and report that the check failed. |
 | Finished probability is at least 70% | Wake Skydive and report that the job looks finished. |
 | Blocked probability is at least 50% | Wake Skydive to handle the problem. |
-| Finished probability is at most 30% | Wait for the window to change and go still again. |
+| Finished probability is at most 30% | In **When still** mode, wait for the window to change and go still again (waking if it stays unchanged for 10 minutes). In **Check periodically** mode, check again on the next interval. |
 | Any other result | Wake Skydive and report the uncertainty. |
 
-If a held window stays unchanged for another 10 minutes, Tandem wakes Skydive to look. Each pause allows at most six checks. The next period of stillness wakes Skydive without another request. The overall deadline still applies.
+Each pause allows at most **30 AI finish checks** in either mode. If the 30th check still says not finished, Tandem stops asking and wakes Skydive to look. The overall **Wake anyway after** deadline still applies.
 
 ## Wake recovery and troubleshooting
 
@@ -88,4 +94,4 @@ Tandem must be running to wake Skydive. Enable **Open Tandem when you log in** t
 | `~/Library/Application Support/Tandem/pending-wake.json` | The note and wake reason in plain text, Skydive’s path and any deadline or window identifiers needed for recovery. The file is owner-only and contains no screenshots or API keys. Tandem removes it after confirmed submission, dismissal or **Forget this wake**. |
 | `~/Library/Logs/Tandem.log` | Wake steps, timing and Accessibility diagnostics such as window titles, labels and character counts. Tandem doesn’t log the contents of the composer. Review the log before sharing it. |
 
-Expand **Activity** in the panel to see recent steps. After a window watch, the log records the longest quiet gap before activity resumed. If that gap was close to the stillness threshold, try a longer interval next time.
+Expand **Activity** in the panel to see recent steps. After a **When still** window watch, the log records the longest quiet gap before activity resumed. If that gap was close to the stillness threshold, try a longer interval next time.

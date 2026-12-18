@@ -8,7 +8,7 @@ class TandemSkydive < Formula
   desc "Lets the Skydive agent quit while it waits and reopens it with a note"
   homepage "https://github.com/sayinkoAI/tandem"
   url "https://github.com/sayinkoAI/tandem/releases/download/v0.1/Tandem-0.1.zip"
-  sha256 "dbd03866a673d8b94152aea1bf6122331252d52d4f72a6ba77d95a0f26b0737f"
+  sha256 "8d5423f385c612442392329a8f36e3315d4ea0d56dc46898a684e0ef391ea997"
 
   depends_on macos: :sonoma
 

@@ -120,4 +120,4 @@ Tandem is being released as an experimental repo. Code is provided as is.
 
 [Setup](docs/getting-started.md) · [How it works and privacy](docs/how-it-works.md) · [Development](docs/development.md) · [MIT license](LICENSE)
 
-Made by [🐦 Sayinko AI](https://sayinko.ai) · Not affiliated with OpenAI.
+🐦 Made by [Sayinko AI](https://sayinko.ai) · Not affiliated with OpenAI.

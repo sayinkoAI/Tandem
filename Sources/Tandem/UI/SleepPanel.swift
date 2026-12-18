@@ -606,23 +606,24 @@ struct SleepPanel: View {
             Text("Skydive may wake with no memory. Say what to do next.")
                 .font(.system(size: 13)).foregroundStyle(.white.opacity(0.82)).fixedSize(
                     horizontal: false, vertical: true)
-            TextField(
-                "Note to yourself", text: $model.message,
-                prompt: Text(""), axis: .vertical
-            )
-            .focused($focusedField, equals: .note)
-            .hinted(
-                "Example: I started tests in Rex. Check the results and fix any failures.",
-                when: model.message.isEmpty
-            )
-            .accessibilityLabel("Note to yourself")
-            .accessibilityHint("Sent to Skydive when it wakes")
-            .textFieldStyle(.plain).lineLimit(2...14)
-            // The box takes whatever room is left in the panel.
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(10)
-            .background { FocusArea { focusedField = .note } }
-            .entryField()
+            // Scroll long notes inside the remaining space instead of growing the panel.
+            Color.clear
+                .frame(minHeight: 48, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    TextEditor(text: $model.message)
+                        .font(.body)
+                        .scrollContentBackground(.hidden)
+                        .focused($focusedField, equals: .note)
+                        .hinted(
+                            "Example: I started tests in Rex. Check the results and fix any failures.",
+                            when: model.message.isEmpty
+                        )
+                        .accessibilityLabel("Note to yourself")
+                        .accessibilityHint("Sent to Skydive when it wakes")
+                }
+                .padding(10)
+                .background { FocusArea { focusedField = .note } }
+                .entryField()
         }
 
         if !model.hasAccess {
@@ -713,15 +714,18 @@ struct SleepPanel: View {
                     )
                     .hinted("The job is done when… e.g. the test summary is shown", when: model.criterion.isEmpty)
                     .accessibilityLabel("Finished when")
-                    .textFieldStyle(.plain).lineLimit(1...2).padding(10)
+                    .textFieldStyle(.plain).lineLimit(2, reservesSpace: true).padding(10)
                     .entryField()
-                    Text(
-                        periodic && !checking
-                            ? "Describe what finished looks like to check every \(model.pollSeconds) s."
-                            : checking
-                                ? "Sends screenshots, app, title, this condition and times to \(model.serviceName). Your note is never sent."
-                                : "Leave empty to skip the check and wake on stillness alone."
-                    )
+                    // Reserve the disclosure's actual height, including long service names.
+                    let disclosure = "Sends screenshots, app, title, this condition and times to \(model.serviceName). Your note is never sent."
+                    ZStack(alignment: .topLeading) {
+                        Text(disclosure).hidden().accessibilityHidden(true)
+                        Text(
+                            periodic && !checking
+                                ? "Describe what finished looks like to check every \(model.pollSeconds) s."
+                                : checking ? disclosure : "Leave empty to skip the check and wake on stillness alone."
+                        )
+                    }
                     .font(.caption).foregroundStyle(periodic && !checking ? Color.signal : .white.opacity(0.74))
                     .fixedSize(horizontal: false, vertical: true)
                 } else {

@@ -285,7 +285,7 @@ import Testing
         #expect(model.criterion.isEmpty && model.checkSchedule == .whenStill && !model.needsCriterion)
     }
 
-    @Test func windowViewWithFinishCheckFitsWithoutScrolling() {
+    @Test func windowViewWithFinishCheckFitsWithoutScrolling() throws {
         let (model, _) = makeModel()
         model.hasAccess = true
         model.hasScreenAccess = true
@@ -307,9 +307,18 @@ import Testing
             return out
         }
         let svs = panel.contentView.map(findScrollViews) ?? []
-        #expect(!svs.isEmpty)
-        if let sv = svs.first, let doc = sv.documentView {
+        let sv = try #require(svs.first)
+        let doc = try #require(sv.documentView)
+        #expect(doc.frame.height <= sv.contentView.bounds.height + 1)
+        let note = try #require(svs.first { ($0.documentView as? NSTextView)?.isFieldEditor == false && $0.frame.height > 40 })
+        let initial = note.convert(note.bounds, to: panel.contentView)
+        for criterion in ["", String(repeating: "Check the results. ", count: 8)] {
+            model.criterion = criterion
+            model.message = criterion.isEmpty ? "" : String(repeating: "Long note. ", count: 60)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            panel.contentView?.layoutSubtreeIfNeeded()
             #expect(doc.frame.height <= sv.contentView.bounds.height + 1)
+            #expect(note.convert(note.bounds, to: panel.contentView) == initial)
         }
     }
 

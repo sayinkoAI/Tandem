@@ -1,13 +1,13 @@
 # The Homebrew formula for Tandem. It goes in the tap repository (sayinkoAI/homebrew-tap)
-# as Formula/tandem-skydive.rb. After each release, set the version in `url` and paste the
+# as Formula/tandem.rb. After each release, set the version in `url` and paste the
 # sha256 that Scripts/release.sh prints.
 #
 # A formula, not a cask, on purpose: Tandem is not notarised by Apple, and a cask download
 # would be quarantined and blocked by Gatekeeper. A formula download is not.
-class TandemSkydive < Formula
+class Tandem < Formula
   desc "Lets the Skydive agent quit while it waits and reopens it with a note"
-  homepage "https://github.com/sayinkoAI/tandem"
-  url "https://github.com/sayinkoAI/tandem/releases/download/v0.1/Tandem-0.1.zip"
+  homepage "https://github.com/sayinkoAI/Tandem"
+  url "https://github.com/sayinkoAI/Tandem/releases/download/v0.1/Tandem-0.1.zip"
   sha256 "8d5423f385c612442392329a8f36e3315d4ea0d56dc46898a684e0ef391ea997"
 
   depends_on macos: :sonoma
@@ -19,7 +19,7 @@ class TandemSkydive < Formula
     else
       prefix.install "Tandem.app"
     end
-    (bin/"tandem-skydive").write <<~SH
+    (bin/"tandem").write <<~SH
       #!/bin/sh
       exec open "#{opt_prefix}/Tandem.app"
     SH
@@ -28,7 +28,7 @@ class TandemSkydive < Formula
   def caveats
     <<~EOS
       Start Tandem with:
-        tandem-skydive
+        tandem
 
       It lives in the menu bar (the parachute icon) and walks you through
       granting Accessibility and Screen Recording the first time.

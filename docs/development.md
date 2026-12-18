@@ -50,15 +50,15 @@ Tandem is self-signed and isn’t notarised by Apple. The Homebrew formula is pr
 
 1. For the first release only, run `sh Scripts/make-release-cert.sh` to create **Tandem Release Signing** in the login keychain. Back up the private key securely outside the repository. Anyone with it can sign an update under the same identity. Losing it may require users to grant permissions again.
 2. Run `make release`. [The release script](../Scripts/release.sh) builds for Apple silicon and Intel, signs the universal app, creates a zip in `build/release/` and prints its SHA-256 checksum.
-3. Upload the zip to the matching GitHub release. Update the download URL and checksum in [the formula](../Packaging/tandem-skydive.rb), then copy it to `Formula/tandem-skydive.rb` in the `sayinkoAI/homebrew-tap` repository.
+3. Upload the zip to the matching GitHub release. Update the download URL and checksum in [the formula](../Packaging/tandem.rb), then copy it to `Formula/tandem.rb` in the `sayinkoAI/homebrew-tap` repository.
 
 ### Verify the published formula
 
 After publishing, test both a clean installation and an upgrade.
 
 ```sh
-brew install sayinkoAI/tap/tandem-skydive
-tandem-skydive
+brew install sayinkoAI/tap/tandem
+tandem
 ```
 
 Check whether macOS allows first launch and whether Accessibility and Screen Recording permissions survive an upgrade signed with the same certificate. If Gatekeeper blocks the app, review **System Settings → Privacy & Security**. macOS may also prompt for Keychain access after an update. These behaviors still need verification on a clean Mac.

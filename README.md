@@ -96,8 +96,8 @@ Tandem runs on macOS 14 or later and works with Skydive in the ChatGPT Mac app.
 ### Homebrew (recommended)
 
 ```sh
-brew install sayinkoAI/tap/tandem-skydive
-tandem-skydive
+brew install sayinkoAI/tap/tandem
+tandem
 ```
 
 ### Build from source

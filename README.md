@@ -14,7 +14,7 @@
   OpenAI's Skydive stays active and uses credits every second, including while it waits. Tandem lets Skydive write a note to itself and quit while an agent works, a video plays, or an app runs. Once it's finished, Tandem wakes Skydive back up.
 </p>
 
-<h3 align="center"><a href="#installation"><ins>Install Tandem →</ins></a></h3>
+<h3 align="center"><a href="#installation"><ins>Install Tandem</ins></a> · <a href="https://github.com/sayinkoAI/Tandem/releases/download/v0.1/Tandem-demo.mp4"><ins>Demo video (MP4)</ins></a></h3>
 
 <p align="center">
   <img src="docs/assets/workflow.png" alt="Skydive leaves a note and goes to sleep. Tandem watches the terminal and wakes Skydive when the work stops." width="960" />
@@ -119,4 +119,4 @@ Tandem is being released as an experimental repo. Code is provided as is.
 
 [Setup](docs/getting-started.md) · [How it works and privacy](docs/how-it-works.md) · [Development](docs/development.md) · [MIT license](LICENSE)
 
-Made by [Sayinko](https://sayinko.ai) · Not affiliated with OpenAI.
+Made by [🐦 Sayinko AI](https://sayinko.ai) · Not affiliated with OpenAI.

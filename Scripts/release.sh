@@ -8,11 +8,7 @@
 # (see Scripts/make-release-cert.sh), so macOS keeps its permissions across updates.
 set -eu
 cd "$(dirname "$0")/.."
-identity="${RELEASE_IDENTITY:-Tandem Release Signing}"
-if ! security find-identity -p codesigning | grep -Fq "\"$identity\""; then
-    echo "No \"$identity\" certificate. Run: sh Scripts/make-release-cert.sh" >&2
-    exit 1
-fi
+. ./Scripts/signing.sh
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 out="$PWD/build/release"
 app="$out/Tandem.app"
@@ -36,8 +32,7 @@ rm -rf "$out/Tandem.iconset"
 install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
 install -m 644 Resources/Fonts/* "$app/Contents/Resources/Fonts/"
 
-codesign --force --sign "$identity" --options runtime --timestamp=none "$app"
-codesign --verify --strict "$app"
+sign_tandem "$app"
 ditto -c -k --keepParent "$app" "$zip"
 printf 'Built    %s\nVersion  %s\nsha256   %s\nSigned   %s\n' "$zip" "$version" \
     "$(shasum -a 256 "$zip" | cut -d' ' -f1)" "$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')"

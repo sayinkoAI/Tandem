@@ -6,11 +6,12 @@
 
 Tandem runs on macOS 14 or later. Building requires Swift 6 and the macOS 26 SDK or later from Xcode or Apple’s Command Line Tools. The Swift package has no external dependencies.
 
-Run these commands from the repository root.
+Run these commands from the repository root. If you already have a signing identity for Tandem, reuse it. On a new Mac, restore your existing certificate and private key before building.
 
 ```sh
-make build
-open build/Tandem.app
+sh Scripts/make-release-cert.sh  # Only if you have never created a signing identity
+make install
+open /Applications/Tandem.app
 ```
 
 Follow the [first-run checklist](getting-started.md#first-run) to grant Accessibility and, if you want to watch windows, Screen Recording.
@@ -38,9 +39,11 @@ A video ending and a short run in a coding agent’s terminal have also triggere
 
 ## Signing local builds
 
-macOS ties permissions to the signed app. With ad-hoc signing, a rebuild can lose access even if the switch still looks enabled in System Settings.
+Quit Tandem and run `make install` after editing. This builds for your Mac and replaces `/Applications/Tandem.app`. Use `make build` to build without installing.
 
-[The build script](../Scripts/build.sh) uses `CODE_SIGN_IDENTITY` when set. Otherwise it looks for **Local Dev Signing** in the login keychain and falls back to ad-hoc signing. A stable signing identity helps preserve permissions across rebuilds.
+Both local and universal builds use [the same signing script](../Scripts/signing.sh). It defaults to **Tandem Release Signing** and stops if the key is missing. To use another certificate, set `RELEASE_IDENTITY` consistently for both commands. Remove any old `CODE_SIGN_IDENTITY` override.
+
+macOS may ask for Accessibility, Screen Recording or Keychain access again when switching from **Local Dev Signing**. Keep using the same signing key across updates. A locally generated certificate is unique even if its name matches another developer’s certificate.
 
 ## Releases and Homebrew
 
@@ -48,7 +51,7 @@ Tandem is self-signed and isn’t notarised by Apple. The Homebrew formula is pr
 
 ### Prepare a release
 
-1. For the first release only, run `sh Scripts/make-release-cert.sh` to create **Tandem Release Signing** in the login keychain. Back up the private key securely outside the repository. Anyone with it can sign an update under the same identity. Losing it may require users to grant permissions again.
+1. Verify that you are using the original release key. Back up the private key securely outside the repository. Anyone with it can sign an update under the same identity. Losing it may require users to grant permissions again.
 2. Run `make release`. [The release script](../Scripts/release.sh) builds for Apple silicon and Intel, signs the universal app, creates a zip in `build/release/` and prints its SHA-256 checksum.
 3. Upload the zip to the matching GitHub release. Update the download URL and checksum in [the formula](../Packaging/tandem.rb), then copy it to `Formula/tandem.rb` in the `sayinkoAI/homebrew-tap` repository.
 

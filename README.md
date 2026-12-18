@@ -107,6 +107,7 @@ Building from source requires Xcode or Apple’s Command Line Tools with Swift 6
 ```sh
 git clone https://github.com/sayinkoAI/tandem.git
 cd tandem
+sh Scripts/make-release-cert.sh  # First source build on this Mac only
 make install
 open /Applications/Tandem.app
 ```
